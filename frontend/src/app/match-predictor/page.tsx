@@ -2,12 +2,15 @@
 
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   predictMatchOutcome,
   fetchClubs,
   fetchLiveClubForm,
+  fetchLiveMatchPreview,
   MatchPredictResponse,
   LiveClubFormResponse,
+  MatchPreviewResponse,
 } from "@/lib/api";
 import { getClubCrest } from "@/lib/logos";
 import { motion } from "framer-motion";
@@ -17,10 +20,12 @@ import {
   Flame,
   BarChart2,
   CheckCircle,
+  CheckCircle2,
   Play,
   RotateCcw,
   Sparkles,
   Swords,
+  TrendingUp,
 } from "lucide-react";
 
 const FEATURED_DERBIES = [
@@ -79,6 +84,7 @@ export default function MatchPredictorPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clubFormInfo, setClubFormInfo] = useState<LiveClubFormResponse | null>(null);
+  const [previewIntel, setPreviewIntel] = useState<MatchPreviewResponse | null>(null);
   const [syncingForm, setSyncingForm] = useState(false);
 
   const syncLiveForm = async (
@@ -88,8 +94,12 @@ export default function MatchPredictorPage() {
   ) => {
     setSyncingForm(true);
     try {
-      const formRes = await fetchLiveClubForm(hTeam, aTeam);
+      const [formRes, previewRes] = await Promise.all([
+        fetchLiveClubForm(hTeam, aTeam),
+        fetchLiveMatchPreview(hTeam, aTeam).catch(() => null),
+      ]);
       setClubFormInfo(formRes);
+      if (previewRes) setPreviewIntel(previewRes);
       if (applyTacticalBaselines) {
         if (formRes.recommended) {
           setHomePossession(formRes.recommended.home_possession);
@@ -277,7 +287,7 @@ export default function MatchPredictorPage() {
                 onChange={(e) => setHomeTeam(e.target.value)}
                 className="cohere-input text-base font-bold w-full cursor-pointer bg-white text-cohere-ink border border-cohere-hairline rounded-sm px-3 py-2"
               >
-                {clubs.map((c) => (
+                {Array.from(new Set([homeTeam, ...clubs])).map((c) => (
                   <option key={c} value={c} disabled={c === awayTeam}>
                     {c}
                   </option>
@@ -314,7 +324,7 @@ export default function MatchPredictorPage() {
                 onChange={(e) => setAwayTeam(e.target.value)}
                 className="cohere-input text-base font-bold w-full cursor-pointer bg-white text-cohere-ink border border-cohere-hairline rounded-sm px-3 py-2"
               >
-                {clubs.map((c) => (
+                {Array.from(new Set([awayTeam, ...clubs])).map((c) => (
                   <option key={c} value={c} disabled={c === homeTeam}>
                     {c}
                   </option>
@@ -705,6 +715,117 @@ export default function MatchPredictorPage() {
           </div>
         </div>
       </div>
+
+      {/* ── Automatic Pre-Match Why & Player-to-Player Comparison ── */}
+      {previewIntel && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Why This Team Will Win */}
+          <div className="lg:col-span-6 product-card space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-cohere-hairline">
+              <div className="text-sm font-bold text-cohere-primary flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-cohere-coral" />
+                Why {prediction?.predicted_outcome === "Away Win" ? awayTeam : prediction?.predicted_outcome === "Home Win" ? homeTeam : "This Fixture"} Holds the Edge
+              </div>
+              <span className="text-[11px] font-mono text-cohere-muted">Auto-Evaluated</span>
+            </div>
+            <p className="text-xs text-cohere-slate leading-relaxed bg-cohere-soft-stone p-3 rounded border border-cohere-hairline">
+              {previewIntel.why_headline}
+            </p>
+            <div className="space-y-2.5">
+              {previewIntel.why_factors.map((f) => (
+                <div
+                  key={f.title}
+                  className="p-3 rounded-lg bg-white border border-cohere-hairline space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-cohere-primary flex items-center gap-1.5">
+                      <CheckCircle2 size={13} className="text-cohere-coral shrink-0" />
+                      {f.title}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                        f.advantage_team === homeTeam
+                          ? "bg-cohere-coral/15 text-cohere-coral"
+                          : f.advantage_team === awayTeam
+                          ? "bg-cohere-action-blue/15 text-cohere-action-blue"
+                          : "bg-cohere-soft-stone text-cohere-slate"
+                      }`}
+                    >
+                      {f.advantage_team === "Even" ? "Balanced" : `Edge: ${f.advantage_team}`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-cohere-body-muted leading-relaxed">{f.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Player-to-Player Comparison Duels */}
+          <div className="lg:col-span-6 product-card space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-cohere-hairline">
+              <div className="text-sm font-bold text-cohere-primary flex items-center gap-2">
+                <Swords className="w-4 h-4 text-cohere-coral" />
+                Player-to-Player Battles &amp; Form
+              </div>
+              <span className="text-[11px] font-mono text-cohere-muted">Key Starters</span>
+            </div>
+            <div className="space-y-3">
+              {previewIntel.player_duels.map((duel) => {
+                const hp = duel.home_player;
+                const ap = duel.away_player;
+                return (
+                  <div
+                    key={duel.duel_title}
+                    className="p-3 rounded-lg border border-cohere-hairline bg-cohere-soft-stone/40 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="font-bold uppercase text-cohere-primary">{duel.duel_title}</span>
+                      <span className="text-cohere-slate truncate">{duel.summary}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-11 items-center gap-2">
+                      <Link
+                        href={`/player/${encodeURIComponent(hp.id)}`}
+                        className={`sm:col-span-5 p-2 rounded bg-white border flex items-center justify-between gap-2 hover:border-cohere-coral transition-colors ${
+                          duel.edge === "home" ? "border-cohere-coral" : "border-cohere-hairline"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-cohere-primary truncate">{hp.name}</div>
+                          <div className="text-[10px] font-mono text-cohere-slate">
+                            {hp.goals}G • {hp.assists}A • {hp.shots_on_target} SoT
+                          </div>
+                        </div>
+                        <span className="px-1.5 py-0.5 rounded bg-cohere-coral/10 text-cohere-coral font-mono text-[11px] font-bold shrink-0">
+                          {hp.form_score}
+                        </span>
+                      </Link>
+                      <div className="sm:col-span-1 text-center font-mono text-[10px] font-bold text-cohere-muted">
+                        VS
+                      </div>
+                      <Link
+                        href={`/player/${encodeURIComponent(ap.id)}`}
+                        className={`sm:col-span-5 p-2 rounded bg-white border flex items-center justify-between gap-2 hover:border-cohere-action-blue transition-colors ${
+                          duel.edge === "away" ? "border-cohere-action-blue" : "border-cohere-hairline"
+                        }`}
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-cohere-action-blue/10 text-cohere-action-blue font-mono text-[11px] font-bold shrink-0">
+                          {ap.form_score}
+                        </span>
+                        <div className="min-w-0 text-right">
+                          <div className="text-xs font-bold text-cohere-primary truncate">{ap.name}</div>
+                          <div className="text-[10px] font-mono text-cohere-slate">
+                            {ap.goals}G • {ap.assists}A • {ap.shots_on_target} SoT
+                          </div>
+                        </div>
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── 11v11 Tactical Pitch Canvas (Stitch Visualizer) ── */}
       <div className="mt-8">

@@ -940,3 +940,62 @@ export async function syncFavoriteToggle(
   return res.ok ? res.json() : null;
 }
 
+export interface PreviewPlayerCard {
+  id: string;
+  slug: string;
+  name: string;
+  club: string;
+  position: string;
+  jersey: string;
+  appearances: number;
+  goals: number;
+  assists: number;
+  shots: number;
+  shots_on_target: number;
+  fouls_committed: number;
+  yellow_cards: number;
+  form_score: number;
+  source: string;
+}
+
+export interface PlayerDuel {
+  duel_title: string;
+  home_player: PreviewPlayerCard;
+  away_player: PreviewPlayerCard;
+  edge: "home" | "away" | "even";
+  summary: string;
+}
+
+export interface WhyFactor {
+  title: string;
+  advantage_team: string;
+  detail: string;
+}
+
+export interface MatchPreviewResponse {
+  home_team: string;
+  away_team: string;
+  league: string;
+  source: string;
+  prediction: MatchPredictResponse;
+  club_form: LiveClubFormResponse;
+  home_top_players: PreviewPlayerCard[];
+  away_top_players: PreviewPlayerCard[];
+  player_duels: PlayerDuel[];
+  why_headline: string;
+  why_factors: WhyFactor[];
+}
+
+export async function fetchLiveMatchPreview(
+  home: string,
+  away: string,
+  league: string = "all"
+): Promise<MatchPreviewResponse> {
+  const res = await fetch(
+    `${API_BASE}/live/match-preview?home=${encodeURIComponent(home)}&away=${encodeURIComponent(away)}&league=${encodeURIComponent(league)}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error("Failed to fetch match preview intelligence");
+  return res.json();
+}
+

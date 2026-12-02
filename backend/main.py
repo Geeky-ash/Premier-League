@@ -1653,6 +1653,128 @@ def api_get_live_club_form(
     return fetch_live_club_form(home, away)
 
 
+@app.get("/api/v1/live/match-preview")
+async def api_get_live_match_preview(
+    home: str = Query(..., description="Home club name"),
+    away: str = Query(..., description="Away club name"),
+    league: str = Query("all", description="Optional competition slug"),
+):
+    """Computes zero-slider automatic pre-match prediction, player-to-player duels, and reasons why a side is favored."""
+    from backend.services.live_scoreboard import build_match_preview_context
+
+    players_df = ml_artifacts.get("players_df")
+    csv_players = players_df.to_dict(orient="records") if players_df is not None else []
+    ctx = build_match_preview_context(home, away, league_hint=league, csv_players=csv_players)
+    form_data = ctx["form_data"]
+    rec = form_data.get("recommended") or {}
+    h_entry = form_data.get("home") or {}
+    a_entry = form_data.get("away") or {}
+    h_top = ctx["home_top_players"]
+    a_top = ctx["away_top_players"]
+
+    # Adjust expected shots slightly using active squad attacking form
+    h_att_bonus = sum(p.get("goals", 0) + p.get("assists", 0) for p in h_top[:3])
+    a_att_bonus = sum(p.get("goals", 0) + p.get("assists", 0) for p in a_top[:3])
+    auto_req = MatchPredictRequest(
+        home_team=home,
+        away_team=away,
+        home_possession=float(rec.get("home_possession", 54)),
+        home_shots=int(max(6, min(26, (rec.get("home_shots") or 14) + (1 if h_att_bonus > a_att_bonus + 4 else 0)))),
+        away_shots=int(max(5, min(24, (rec.get("away_shots") or 10) + (1 if a_att_bonus > h_att_bonus + 4 else 0)))),
+        home_goals=0,
+        away_goals=0,
+        home_form_points=float(rec.get("home_form_points", h_entry.get("last5_points", 9))),
+        away_form_points=float(rec.get("away_form_points", a_entry.get("last5_points", 8))),
+        prediction_mode="pre_match",
+    )
+    prediction = await predict_match_outcome(auto_req)
+
+    # Construct clear "Why This Team Will Win" explanations backed by form & player stats
+    pred_out = prediction.predicted_outcome
+    fav_team = home if pred_out == "Home Win" else (away if pred_out == "Away Win" else "Draw / Tight Split")
+    why_factors: List[Dict[str, str]] = []
+
+    h_ppg = float(h_entry.get("ppg") or 1.4)
+    a_ppg = float(a_entry.get("ppg") or 1.4)
+    h_rank_txt = f"#{h_entry['rank']}" if h_entry.get("rank") else "Rated"
+    a_rank_txt = f"#{a_entry['rank']}" if a_entry.get("rank") else "Rated"
+    h_rec_txt = f" ({h_entry.get('w', 0)}W-{h_entry.get('d', 0)}D-{h_entry.get('l', 0)}L)" if h_entry.get("mp") else ""
+    a_rec_txt = f" ({a_entry.get('w', 0)}W-{a_entry.get('d', 0)}D-{a_entry.get('l', 0)}L)" if a_entry.get("mp") else ""
+
+    form_edge_side = home if h_ppg > a_ppg + 0.1 else (away if a_ppg > h_ppg + 0.1 else "Even")
+    why_factors.append({
+        "title": "League Form & Momentum",
+        "advantage_team": form_edge_side,
+        "detail": (
+            f"{home} ({h_rank_txt} • {h_ppg:.2f} PPG{h_rec_txt}) vs "
+            f"{away} ({a_rank_txt} • {a_ppg:.2f} PPG{a_rec_txt}). "
+            f"Last-5 pace gives {home if auto_req.home_form_points >= auto_req.away_form_points else away} the recent form edge "
+            f"({auto_req.home_form_points:.0f} vs {auto_req.away_form_points:.0f} pts)."
+        ),
+    })
+
+    h_star = h_top[0] if h_top else None
+    a_star = a_top[0] if a_top else None
+    if h_star and a_star:
+        h_ga = h_star["goals"] + h_star["assists"]
+        a_ga = a_star["goals"] + a_star["assists"]
+        star_edge = home if h_star["form_score"] > a_star["form_score"] + 1.5 else (away if a_star["form_score"] > h_star["form_score"] + 1.5 else "Even")
+        why_factors.append({
+            "title": "Key Player Form & Attacking Output",
+            "advantage_team": star_edge,
+            "detail": (
+                f"{h_star['name']} ({h_star['goals']}G, {h_star['assists']}A, {h_star['shots_on_target']} SoT • Form {h_star['form_score']}) "
+                f"vs {a_star['name']} ({a_star['goals']}G, {a_star['assists']}A, {a_star['shots_on_target']} SoT • Form {a_star['form_score']}). "
+                f"Combined top-3 attacker contributions: {home} ({h_att_bonus}) vs {away} ({a_att_bonus})."
+            ),
+        })
+
+    xg_h = (prediction.projected_score or {}).get("home_xg", 1.5)
+    xg_a = (prediction.projected_score or {}).get("away_xg", 1.1)
+    tact_edge = home if auto_req.home_shots > auto_req.away_shots + 1 else (away if auto_req.away_shots > auto_req.home_shots + 1 else "Even")
+    why_factors.append({
+        "title": "Projected Possession, Shots & xG Control",
+        "advantage_team": tact_edge,
+        "detail": (
+            f"Model projects {auto_req.home_possession:.0f}%–{100 - auto_req.home_possession:.0f}% territorial split and "
+            f"{auto_req.home_shots} vs {auto_req.away_shots} shots, yielding an expected scoreline of {xg_h:.2f} – {xg_a:.2f} xG."
+        ),
+    })
+
+    home_duel_wins = sum(1 for d in ctx["player_duels"] if d["edge"] == "home")
+    away_duel_wins = sum(1 for d in ctx["player_duels"] if d["edge"] == "away")
+    duel_edge = home if home_duel_wins > away_duel_wins else (away if away_duel_wins > home_duel_wins else "Even")
+    why_factors.append({
+        "title": "Position-by-Position Squad Battles & Home Advantage",
+        "advantage_team": duel_edge,
+        "detail": (
+            f"{home} holds the edge in {home_duel_wins}/3 core positional matchups while {away} leads {away_duel_wins}/3, "
+            f"plus natural home-ground scoring & territorial boost (+3.5 rating)."
+        ),
+    })
+
+    if pred_out == "Home Win":
+        why_headline = f"{home} are projected to win ({prediction.probabilities['Home Win']}%) backed by stronger overall form, tactical territory, and home edge."
+    elif pred_out == "Away Win":
+        why_headline = f"{away} are projected to win away ({prediction.probabilities['Away Win']}%) with superior league PPG, shot volume, and key-player form."
+    else:
+        why_headline = f"Tightly balanced matchup ({prediction.probabilities['Draw']}% Draw) with minimal separation between {home} and {away}."
+
+    return {
+        "home_team": home,
+        "away_team": away,
+        "league": league,
+        "source": form_data.get("source", "espn_live"),
+        "prediction": prediction,
+        "club_form": form_data,
+        "home_top_players": h_top,
+        "away_top_players": a_top,
+        "player_duels": ctx["player_duels"],
+        "why_headline": why_headline,
+        "why_factors": why_factors,
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)

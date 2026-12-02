@@ -507,5 +507,15 @@ def test_match_predictor_leakage_free_and_inplay_modes(client: TestClient):
     inplay_data = inplay_res.json()
     assert inplay_data["probabilities"]["Home Win"] > away_data["probabilities"]["Home Win"] + 30.0
 
+    # 4. Automatic Match Preview Intel (prediction + why factors + player duels, no manual sliders)
+    prev_res = client.get("/api/v1/live/match-preview?home=Arsenal&away=Chelsea")
+    assert prev_res.status_code == 200
+    prev_data = prev_res.json()
+    assert "prediction" in prev_data
+    assert len(prev_data.get("why_factors", [])) >= 3
+    assert len(prev_data.get("player_duels", [])) == 3
+    assert "home_player" in prev_data["player_duels"][0]
+    assert "away_player" in prev_data["player_duels"][0]
+
 
 

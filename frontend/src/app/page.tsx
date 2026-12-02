@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import H2HModal from "@/components/H2HModal";
 import LiveScorecardModal from "@/components/LiveScorecardModal";
+import MatchPreviewModal from "@/components/MatchPreviewModal";
 import {
   fetchGlobalLeagueOverview,
   fetchLiveScoreboard,
@@ -239,6 +240,7 @@ export default function MatchdayHub() {
   const [standingsLeagueLabel, setStandingsLeagueLabel] = useState("Premier League Live");
 
   const [activeScorecardMatch, setActiveScorecardMatch] = useState<LiveScoreboardMatch | null>(null);
+  const [previewMatch, setPreviewMatch] = useState<LiveScoreboardMatch | null>(null);
   const [h2hTeams, setH2hTeams] = useState<{ home: string; away: string } | null>(null);
 
   const [showPitchModule, setShowPitchModule] = useState(false);
@@ -689,6 +691,17 @@ export default function MatchdayHub() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
+                          onClick={() => setPreviewMatch(featuredMatch)}
+                          className={`border font-label-xs text-xs px-3 py-1 rounded-full cursor-pointer transition-colors font-bold ${
+                            featuredMatch.status_state === "upcoming"
+                              ? "bg-[#ff7759] text-white border-[#ff7759] hover:opacity-90"
+                              : "bg-white text-primary border-outline-variant hover:bg-surface-container"
+                          }`}
+                        >
+                          [ ✨ AI MATCH PREDICTOR ]
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveScorecardMatch(featuredMatch)}
                           className="border font-label-xs text-xs px-3 py-1 rounded-full cursor-pointer transition-colors font-bold bg-[#edfce9] text-[#003c33] border-[#003c33]/20 hover:bg-[#d8f5d2]"
                         >
@@ -916,6 +929,20 @@ export default function MatchdayHub() {
                                     🟨 {m.yellow_cards}
                                   </span>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewMatch(m);
+                                  }}
+                                  className={`px-2.5 py-0.5 rounded-full font-bold transition-colors cursor-pointer ${
+                                    m.status_state === "upcoming"
+                                      ? "bg-[#ff7759] text-white hover:opacity-90"
+                                      : "bg-white border border-outline-variant text-primary hover:bg-surface-container"
+                                  }`}
+                                >
+                                  ✨ AI Predict
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setH2hTeams({ home: m.home_team, away: m.away_team })}
@@ -1195,6 +1222,18 @@ export default function MatchdayHub() {
         match={activeScorecardMatch}
         open={!!activeScorecardMatch}
         onClose={() => setActiveScorecardMatch(null)}
+      />
+
+      {/* Interactive AI Pre-Match Predictor & Player H2H Modal */}
+      <MatchPreviewModal
+        homeTeam={previewMatch?.home_team || null}
+        awayTeam={previewMatch?.away_team || null}
+        homeLogo={previewMatch?.home_logo}
+        awayLogo={previewMatch?.away_logo}
+        leagueSlug={previewMatch?.espn_league || "all"}
+        statusLabel={previewMatch?.status_label}
+        open={!!previewMatch}
+        onClose={() => setPreviewMatch(null)}
       />
 
       {/* Interactive H2H Modal */}

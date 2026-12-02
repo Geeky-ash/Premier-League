@@ -59,9 +59,16 @@ async function main() {
     await page.locator("button", { hasText: /Lineups & Player Box/i }).first().click();
     await page.locator("button[aria-label='Close scorecard']").click();
 
-    // Switch back to TODAY
+    // Switch back to TODAY and open AI Match Predictor modal directly from a match card
     await page.locator("main button", { hasText: /^TODAY /i }).first().click();
     await page.waitForTimeout(500);
+    const aiPredictBtn = page.locator("main button", { hasText: /AI Predict/i }).first();
+    if (await aiPredictBtn.count()) {
+      await aiPredictBtn.click();
+      await page.waitForSelector("button[aria-label='Close match predictor preview']", { timeout: 10000 });
+      await page.waitForSelector("text=/Player-to-Player Key Battles/i", { timeout: 10000 });
+      await page.locator("button[aria-label='Close match predictor preview']").click();
+    }
 
     // Export CSV
     const exportBtn = page.locator("main button", { hasText: /EXPORT COMPLETE PROP INDEX/i }).first();

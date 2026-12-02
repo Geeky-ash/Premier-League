@@ -1282,3 +1282,200 @@ def fetch_live_club_form(home_team: str, away_team: str) -> Dict[str, Any]:
     }
     _cache_set(cache_key, out, 120)
     return out
+
+
+def _compute_player_form_score(pos: str, apps: int, goals: int, assists: int, shots: int, sot: int) -> float:
+    """Computes a normalized 0-100 performance & form rating based on role and output per appearance."""
+    eff_apps = max(1, apps)
+    g_pa = goals / eff_apps
+    a_pa = assists / eff_apps
+    sot_pa = sot / eff_apps
+    sh_pa = shots / eff_apps
+    if pos == "GK":
+        base = 64.0 + min(22.0, eff_apps * 1.1)
+    elif pos == "DF":
+        base = 62.0 + min(15.0, eff_apps * 0.9) + min(16.0, g_pa * 28.0 + a_pa * 22.0 + sh_pa * 3.5)
+    elif pos == "MF":
+        base = 63.0 + min(12.0, eff_apps * 0.7) + min(23.0, g_pa * 24.0 + a_pa * 22.0 + sot_pa * 7.5 + sh_pa * 2.0)
+    else:  # FW
+        base = 63.0 + min(11.0, eff_apps * 0.65) + min(25.0, g_pa * 22.0 + a_pa * 16.0 + sot_pa * 6.5 + sh_pa * 2.0)
+    return round(max(55.0, min(97.0, base)), 1)
+
+
+def fetch_team_roster_leaders(
+    team_name: str,
+    league_hint: str = "all",
+    csv_players: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Fetches top active squad performers from ESPN roster telemetry with CSV dataset fallback."""
+    slug = _slugify(team_name)
+    cache_key = f"roster_leaders:{slug}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    players: List[Dict[str, Any]] = []
+    meta = _resolve_espn_team(slug)
+    if meta and meta.get("id"):
+        tid = meta["id"]
+        l_code = meta.get("league") or "all"
+        try:
+            r = _session().get(f"{ESPN_SITE_BASE}/{l_code}/teams/{tid}/roster", timeout=4.5)
+            if r.status_code != 200 and l_code != "all":
+                r = _session().get(f"{ESPN_SITE_BASE}/all/teams/{tid}/roster", timeout=4.5)
+            if r.status_code == 200:
+                raw_athletes = r.json().get("athletes") or []
+                for a in raw_athletes:
+                    pos_raw = ((a.get("position") or {}).get("abbreviation") or "M").upper()
+                    pos_map = {"F": "FW", "M": "MF", "D": "DF", "G": "GK"}
+                    pos = pos_map.get(pos_raw[:1], "MF")
+                    cats = ((a.get("statistics") or {}).get("splits") or {}).get("categories") or []
+                    flat = {st.get("name"): float(st.get("value") or 0.0) for c in cats for st in (c.get("stats") or [])}
+                    apps = int(flat.get("appearances") or 0)
+                    goals = int(flat.get("totalGoals") or 0)
+                    assists = int(flat.get("goalAssists") or 0)
+                    shots = int(flat.get("totalShots") or 0)
+                    sot = int(flat.get("shotsOnTarget") or 0)
+                    fouls = int(flat.get("foulsCommitted") or 0)
+                    yc = int(flat.get("yellowCards") or 0)
+                    if apps == 0 and goals == 0 and shots == 0:
+                        continue
+                    form_score = _compute_player_form_score(pos, apps, goals, assists, shots, sot)
+                    players.append({
+                        "id": str(a.get("id") or _slugify(a.get("displayName") or "")),
+                        "slug": _slugify(a.get("displayName") or ""),
+                        "name": a.get("displayName") or a.get("shortName") or "Player",
+                        "club": team_name,
+                        "position": pos,
+                        "jersey": str(a.get("jersey") or "-"),
+                        "appearances": apps,
+                        "goals": goals,
+                        "assists": assists,
+                        "shots": shots,
+                        "shots_on_target": sot,
+                        "fouls_committed": fouls,
+                        "yellow_cards": yc,
+                        "form_score": form_score,
+                        "source": "espn_roster",
+                    })
+        except Exception as exc:
+            logger.debug("Roster fetch failed for %s: %s", team_name, exc)
+
+    # Merge or fall back to cleaned CSV Premier League players when needed
+    if len(players) < 4 and csv_players:
+        t_key = normalize_club_key(team_name)
+        seen_names = {p["name"].lower() for p in players}
+        for cp in csv_players:
+            if normalize_club_key(str(cp.get("club") or "")) == t_key:
+                cname = str(cp.get("name") or "")
+                if not cname or cname.lower() in seen_names:
+                    continue
+                pos = str(cp.get("position") or "MF")[:2].upper()
+                apps = int(cp.get("appearances") or 20)
+                goals = int(cp.get("goals") or 0)
+                assists = int(cp.get("assists") or 0)
+                shots = int(cp.get("shots") or 0)
+                sot = int(cp.get("shots_on_target") or round(shots * 0.4))
+                fouls = int(cp.get("fouls_committed") or 12)
+                yc = int(cp.get("yellow_cards") or 2)
+                form_score = _compute_player_form_score(pos, apps, goals, assists, shots, sot)
+                players.append({
+                    "id": _slugify(cname),
+                    "slug": _slugify(cname),
+                    "name": cname,
+                    "club": team_name,
+                    "position": pos,
+                    "jersey": "-",
+                    "appearances": apps,
+                    "goals": goals,
+                    "assists": assists,
+                    "shots": shots,
+                    "shots_on_target": sot,
+                    "fouls_committed": fouls,
+                    "yellow_cards": yc,
+                    "form_score": form_score,
+                    "source": "club_dataset",
+                })
+                seen_names.add(cname.lower())
+
+    players.sort(key=lambda x: (x["form_score"], x["goals"] * 3 + x["assists"] * 2, x["appearances"]), reverse=True)
+    if players:
+        _cache_set(cache_key, players[:15], 180)
+    return players[:15]
+
+
+def _pick_duel_candidate(roster: List[Dict[str, Any]], positions: Tuple[str, ...], fallback_name: str, team_name: str, role_label: str) -> Dict[str, Any]:
+    """Selects best in-form candidate matching target positions, or synthesizes a clean role placeholder."""
+    for p in roster:
+        if p["position"] in positions:
+            return p
+    if roster:
+        return roster[0]
+    rating = resolve_club_rating(team_name)
+    base_form = round(max(62.0, min(86.0, rating - 8.0)), 1)
+    return {
+        "id": _slugify(fallback_name),
+        "slug": _slugify(fallback_name),
+        "name": f"{team_name} {role_label}",
+        "club": team_name,
+        "position": positions[0],
+        "jersey": "-",
+        "appearances": 10,
+        "goals": 2 if positions[0] == "FW" else 1 if positions[0] == "MF" else 0,
+        "assists": 2 if positions[0] == "MF" else 1,
+        "shots": 14 if positions[0] == "FW" else 9,
+        "shots_on_target": 6 if positions[0] == "FW" else 3,
+        "fouls_committed": 7,
+        "yellow_cards": 1,
+        "form_score": base_form,
+        "source": "baseline_estimate",
+    }
+
+
+def build_match_preview_context(
+    home_team: str,
+    away_team: str,
+    league_hint: str = "all",
+    csv_players: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Collects live form, concurrent roster leaders, and position-matched H2H duels for pre-match prediction."""
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_form = pool.submit(fetch_live_club_form, home_team, away_team)
+        f_home_ros = pool.submit(fetch_team_roster_leaders, home_team, league_hint, csv_players)
+        f_away_ros = pool.submit(fetch_team_roster_leaders, away_team, league_hint, csv_players)
+        form_data = f_form.result()
+        home_roster = f_home_ros.result()
+        away_roster = f_away_ros.result()
+
+    # Build 3 Head-to-Head Player Battles
+    duel_specs = [
+        ("Attacking Spearhead Duel", ("FW",), "Lead Striker"),
+        ("Midfield Engine & Creation", ("MF",), "Playmaker"),
+        ("Defensive Anchor & Control", ("DF", "GK"), "Defensive Leader"),
+    ]
+    player_duels: List[Dict[str, Any]] = []
+    for title, pos_tuple, role_label in duel_specs:
+        hp = _pick_duel_candidate(home_roster, pos_tuple, f"{home_team}-{role_label}", home_team, role_label)
+        ap = _pick_duel_candidate(away_roster, pos_tuple, f"{away_team}-{role_label}", away_team, role_label)
+        diff = float(hp["form_score"]) - float(ap["form_score"])
+        edge = "home" if diff > 1.5 else ("away" if diff < -1.5 else "even")
+        if edge == "home":
+            summary = f"{hp['name']} carries a +{diff:.1f} form edge ({hp['goals']}G, {hp['assists']}A, {hp['shots_on_target']} SoT)."
+        elif edge == "away":
+            summary = f"{ap['name']} leads this matchup by +{-diff:.1f} form ({ap['goals']}G, {ap['assists']}A, {ap['shots_on_target']} SoT)."
+        else:
+            summary = f"Tightly matched duel ({hp['name']} {hp['form_score']} vs {ap['name']} {ap['form_score']})."
+        player_duels.append({
+            "duel_title": title,
+            "home_player": hp,
+            "away_player": ap,
+            "edge": edge,
+            "summary": summary,
+        })
+
+    return {
+        "form_data": form_data,
+        "home_top_players": home_roster[:4],
+        "away_top_players": away_roster[:4],
+        "player_duels": player_duels,
+    }
