@@ -175,6 +175,8 @@ def render_match_predictor_page() -> None:
             "shot_difference": home_shots - away_shots,
             "possession_difference": float(home_poss - away_poss),
             "form_difference": float(home_form - away_form),
+            "referee_yellows_per_game": 4.20,
+            "referee_strictness_index": 5.20,
         }
 
         # Predict

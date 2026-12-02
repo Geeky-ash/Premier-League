@@ -269,11 +269,17 @@ async function main() {
     await page.waitForTimeout(400);
 
     await page.goto(`${BASE}/match-predictor`, { waitUntil: "domcontentloaded" });
-    const derbyBtn = page.locator("main button", { hasText: /Arsenal vs/i }).first();
+    await page.waitForSelector("text=/Calibrated 3-Way Probability Matrix/i", { timeout: 8000 });
+    const derbyBtn = page.locator("main button", { hasText: /Title Showdown/i }).first();
     if (await derbyBtn.count()) await derbyBtn.click();
     const syncFormBtn = page.locator("main button", { hasText: /Sync Live Table Form/i }).first();
     await syncFormBtn.click();
     await page.waitForTimeout(400);
+    const inPlayTab = page.locator("main button", { hasText: /In-Play Live Sim/i }).first();
+    await inPlayTab.click();
+    await page.waitForSelector("text=/Live Scoreline/i", { timeout: 5000 });
+    await page.locator("main button", { hasText: /Pre-Match Forecast/i }).first().click();
+    await page.waitForTimeout(300);
 
     await page.goto(`${BASE}/opposition`, { waitUntil: "domcontentloaded" });
     const clubBtn = page.locator("main button", { hasText: /Manchester City/i }).first();

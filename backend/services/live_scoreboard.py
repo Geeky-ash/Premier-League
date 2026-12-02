@@ -1105,38 +1105,100 @@ def fetch_espn_team_analytics(slug: str, venue: str = "all", history: str = "las
     }
 
 
+CLUB_BASE_RATINGS: Dict[str, float] = {
+    "manchester city": 92.0,
+    "arsenal": 90.0,
+    "liverpool": 89.0,
+    "chelsea": 83.0,
+    "aston villa": 82.0,
+    "newcastle": 80.0,
+    "tottenham": 79.0,
+    "manchester united": 79.0,
+    "brighton": 77.0,
+    "bournemouth": 76.0,
+    "fulham": 75.0,
+    "nottingham forest": 75.0,
+    "brentford": 74.0,
+    "crystal palace": 74.0,
+    "west ham": 74.0,
+    "everton": 73.0,
+    "wolverhampton wanderers": 72.0,
+    "leicester city": 69.0,
+    "ipswich town": 68.0,
+    "southampton": 67.0,
+    "real madrid": 93.0,
+    "barcelona": 91.0,
+    "bayern munich": 91.0,
+    "psg": 89.0,
+    "inter": 88.0,
+}
+
+_CLUB_ALIAS_MAP: Dict[str, str] = {
+    "spurs": "tottenham",
+    "tottenham hotspur": "tottenham",
+    "man city": "manchester city",
+    "man united": "manchester united",
+    "man utd": "manchester united",
+    "wolves": "wolverhampton wanderers",
+    "brighton hove albion": "brighton",
+    "brighton and hove albion": "brighton",
+    "nott m forest": "nottingham forest",
+    "west ham united": "west ham",
+    "newcastle united": "newcastle",
+}
+
+
+def normalize_club_key(name: str) -> str:
+    """Normalizes club display names and nicknames to canonical keys."""
+    s = _slugify(name).replace("-", " ").strip()
+    s = _CLUB_ALIAS_MAP.get(s, s)
+    for suffix in (" fc", " afc", " hotspur"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)].strip()
+    return _CLUB_ALIAS_MAP.get(s, s)
+
+
+def resolve_club_rating(name: str) -> float:
+    """Returns a club strength rating, preferring cached live ESPN standings PPG over static baselines."""
+    n = normalize_club_key(name)
+    cached_pl = _cache_get("espn_standings:premier-league") or []
+    for row in cached_pl:
+        raw_name = row.get("team_name") or row.get("club") or ""
+        if normalize_club_key(raw_name) == n:
+            mp = max(1, int(row.get("mp") or 1))
+            ppg = int(row.get("pts") or 0) / mp
+            live_rating = max(65.0, min(95.0, 68.0 + ppg * 10.5))
+            base = CLUB_BASE_RATINGS.get(n, live_rating)
+            return round(0.55 * live_rating + 0.45 * base, 1)
+    if n in CLUB_BASE_RATINGS:
+        return CLUB_BASE_RATINGS[n]
+    for k, v in CLUB_BASE_RATINGS.items():
+        if k == n or (len(n) >= 4 and (k in n or n in k)):
+            return v
+    return 74.0
+
+
 def fetch_live_club_form(home_team: str, away_team: str) -> Dict[str, Any]:
-    """Looks up live standings & computes Last-5 form points (0-15 scale) for two clubs across top leagues."""
+    """Looks up live standings, Last-5 form points (0-15), and recommended tactical baselines for two clubs."""
     cache_key = f"club_form:{home_team.lower()}:{away_team.lower()}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    def _norm(name: str) -> str:
-        s = _slugify(name)
-        s = s.replace("-fc", "").replace("fc-", "").replace("-united", "").replace("-hotspur", "")
-        return s
+    h_norm = normalize_club_key(home_team)
+    a_norm = normalize_club_key(away_team)
 
-    h_norm = _norm(home_team)
-    a_norm = _norm(away_team)
-
-    all_rows: List[Dict[str, Any]] = []
-    # Check top 6 leagues concurrently (cached 120s internally)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        for res in pool.map(fetch_espn_standings, ["premier-league", "la-liga", "bundesliga", "serie-a", "ligue-1", "champions-league"]):
-            if res:
-                all_rows.extend(res)
-
-    def _find(target_norm: str, fallback_name: str) -> Optional[Dict[str, Any]]:
-        for row in all_rows:
-            r_norm = _norm(row.get("team_name") or row.get("club") or "")
+    def _find(rows: List[Dict[str, Any]], target_norm: str, fallback_name: str) -> Optional[Dict[str, Any]]:
+        for row in rows:
+            raw_name = row.get("team_name") or row.get("club") or ""
+            r_norm = normalize_club_key(raw_name)
             if target_norm == r_norm or target_norm in r_norm or r_norm in target_norm:
                 mp = max(1, int(row.get("mp") or 1))
                 pts = int(row.get("pts") or 0)
                 ppg = pts / mp
-                last5_pts = int(max(0, min(15, round(ppg * 5))))
+                last5_pts = int(max(1, min(15, round(ppg * 5))))
                 return {
-                    "club": row.get("team_name") or row.get("club") or fallback_name,
+                    "club": raw_name or fallback_name,
                     "rank": row.get("rank"),
                     "mp": mp,
                     "w": row.get("w", 0),
@@ -1145,13 +1207,78 @@ def fetch_live_club_form(home_team: str, away_team: str) -> Dict[str, Any]:
                     "pts": pts,
                     "ppg": round(ppg, 2),
                     "last5_points": last5_pts,
+                    "rating": round(max(65.0, min(95.0, 68.0 + ppg * 10.5)), 1),
                 }
         return None
 
+    # Fast-path Premier League first (avoids 5 extra league requests when both clubs are PL clubs)
+    all_rows: List[Dict[str, Any]] = fetch_espn_standings("premier-league") or []
+    home_entry = _find(all_rows, h_norm, home_team)
+    away_entry = _find(all_rows, a_norm, away_team)
+
+    if home_entry is None or away_entry is None:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for res in pool.map(fetch_espn_standings, ["la-liga", "bundesliga", "serie-a", "ligue-1", "champions-league"]):
+                if res:
+                    all_rows.extend(res)
+        if home_entry is None:
+            home_entry = _find(all_rows, h_norm, home_team)
+        if away_entry is None:
+            away_entry = _find(all_rows, a_norm, away_team)
+
+    source = "espn_live" if (home_entry or away_entry) else "baseline_rating"
+
+    if home_entry is None:
+        h_rat = resolve_club_rating(home_team)
+        h_ppg = round(max(0.6, min(2.6, (h_rat - 64.0) / 11.5)), 2)
+        home_entry = {
+            "club": home_team,
+            "rank": None,
+            "mp": 0,
+            "w": 0,
+            "d": 0,
+            "l": 0,
+            "pts": 0,
+            "ppg": h_ppg,
+            "last5_points": int(max(2, min(15, round(h_ppg * 5)))),
+            "rating": h_rat,
+        }
+
+    if away_entry is None:
+        a_rat = resolve_club_rating(away_team)
+        a_ppg = round(max(0.6, min(2.6, (a_rat - 64.0) / 11.5)), 2)
+        away_entry = {
+            "club": away_team,
+            "rank": None,
+            "mp": 0,
+            "w": 0,
+            "d": 0,
+            "l": 0,
+            "pts": 0,
+            "ppg": a_ppg,
+            "last5_points": int(max(2, min(15, round(a_ppg * 5)))),
+            "rating": a_rat,
+        }
+
+    # Recommended baseline tactical expectations from team quality & live PPG
+    h_strength = float(home_entry.get("rating") or resolve_club_rating(home_team))
+    a_strength = float(away_entry.get("rating") or resolve_club_rating(away_team))
+    diff = (h_strength + 3.5) - a_strength
+    rec_poss = int(max(30, min(72, round(50.0 + diff * 0.65))))
+    rec_h_shots = int(max(6, min(25, round(13.0 + diff * 0.25))))
+    rec_a_shots = int(max(5, min(23, round(11.0 - diff * 0.22))))
+
     out = {
-        "home": _find(h_norm, home_team),
-        "away": _find(a_norm, away_team),
-        "source": "espn_live" if all_rows else "fallback",
+        "home": home_entry,
+        "away": away_entry,
+        "recommended": {
+            "home_possession": rec_poss,
+            "home_shots": rec_h_shots,
+            "away_shots": rec_a_shots,
+            "home_form_points": home_entry["last5_points"],
+            "away_form_points": away_entry["last5_points"],
+        },
+        "source": source,
     }
     _cache_set(cache_key, out, 120)
     return out

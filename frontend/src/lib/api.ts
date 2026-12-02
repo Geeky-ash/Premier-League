@@ -81,6 +81,8 @@ export interface MatchPredictRequest {
   away_goals: number;
   home_form_points: number;
   away_form_points: number;
+  prediction_mode?: "pre_match" | "in_play";
+  match_minute?: number;
   referee_name?: string;
   referee_yellows_per_game?: number;
   referee_strictness_index?: number;
@@ -89,6 +91,7 @@ export interface MatchPredictRequest {
 export interface MatchPredictResponse {
   home_team: string;
   away_team: string;
+  mode?: string;
   predicted_outcome: string;
   outcome_code: string;
   confidence: number;
@@ -103,6 +106,16 @@ export interface MatchPredictResponse {
     possession_diff: number;
     form_diff: number;
   };
+  projected_score?: {
+    home_xg: number;
+    away_xg: number;
+  };
+  fair_odds?: {
+    "Home Win": number;
+    Draw: number;
+    "Away Win": number;
+  };
+  key_drivers?: string[];
   referee_impact?: {
     referee_name: string;
     yellows_per_game: number;
@@ -848,11 +861,19 @@ export interface LiveClubFormEntry {
   pts: number;
   ppg: number;
   last5_points: number;
+  rating?: number;
 }
 
 export interface LiveClubFormResponse {
   home: LiveClubFormEntry | null;
   away: LiveClubFormEntry | null;
+  recommended?: {
+    home_possession: number;
+    home_shots: number;
+    away_shots: number;
+    home_form_points: number;
+    away_form_points: number;
+  };
   source: string;
 }
 

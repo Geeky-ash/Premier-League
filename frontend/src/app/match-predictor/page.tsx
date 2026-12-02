@@ -41,30 +41,66 @@ const REFEREE_OPTIONS = [
 ];
 
 export default function MatchPredictorPage() {
-  const [clubs, setClubs] = useState<string[]>([]);
+  const [clubs, setClubs] = useState<string[]>([
+    "Arsenal",
+    "Aston Villa",
+    "Bournemouth",
+    "Brentford",
+    "Brighton & Hove Albion",
+    "Chelsea",
+    "Crystal Palace",
+    "Everton",
+    "Fulham",
+    "Ipswich Town",
+    "Leicester City",
+    "Liverpool",
+    "Manchester City",
+    "Manchester United",
+    "Newcastle United",
+    "Nottingham Forest",
+    "Southampton",
+    "Tottenham Hotspur",
+    "West Ham United",
+    "Wolverhampton Wanderers",
+  ]);
   const [homeTeam, setHomeTeam] = useState("Arsenal");
   const [awayTeam, setAwayTeam] = useState("Chelsea");
   const [selectedReferee, setSelectedReferee] = useState(REFEREE_OPTIONS[0]);
+  const [predictionMode, setPredictionMode] = useState<"pre_match" | "in_play">("pre_match");
+  const [matchMinute, setMatchMinute] = useState(65);
   const [homePossession, setHomePossession] = useState(56);
-  const [homeShots, setHomeShots] = useState(16);
-  const [awayShots, setAwayShots] = useState(9);
-  const [homeGoals, setHomeGoals] = useState(2);
-  const [awayGoals, setAwayGoals] = useState(1);
-  const [homeForm, setHomeForm] = useState(11);
-  const [awayForm, setAwayForm] = useState(6);
+  const [homeShots, setHomeShots] = useState(15);
+  const [awayShots, setAwayShots] = useState(10);
+  const [homeGoals, setHomeGoals] = useState(0);
+  const [awayGoals, setAwayGoals] = useState(0);
+  const [homeForm, setHomeForm] = useState(12);
+  const [awayForm, setAwayForm] = useState(7);
   const [prediction, setPrediction] = useState<MatchPredictResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clubFormInfo, setClubFormInfo] = useState<LiveClubFormResponse | null>(null);
   const [syncingForm, setSyncingForm] = useState(false);
 
-  const syncLiveForm = async (hTeam = homeTeam, aTeam = awayTeam, applySliders = true) => {
+  const syncLiveForm = async (
+    hTeam = homeTeam,
+    aTeam = awayTeam,
+    applyTacticalBaselines = true
+  ) => {
     setSyncingForm(true);
     try {
       const formRes = await fetchLiveClubForm(hTeam, aTeam);
       setClubFormInfo(formRes);
-      if (applySliders) {
-        if (formRes.home) setHomeForm(formRes.home.last5_points);
-        if (formRes.away) setAwayForm(formRes.away.last5_points);
+      if (applyTacticalBaselines) {
+        if (formRes.recommended) {
+          setHomePossession(formRes.recommended.home_possession);
+          setHomeShots(formRes.recommended.home_shots);
+          setAwayShots(formRes.recommended.away_shots);
+          setHomeForm(formRes.recommended.home_form_points);
+          setAwayForm(formRes.recommended.away_form_points);
+        } else {
+          if (formRes.home) setHomeForm(formRes.home.last5_points);
+          if (formRes.away) setAwayForm(formRes.away.last5_points);
+        }
       }
     } catch {
     } finally {
@@ -73,7 +109,11 @@ export default function MatchPredictorPage() {
   };
 
   useEffect(() => {
-    fetchClubs().then(setClubs).catch(() => {});
+    fetchClubs()
+      .then((list) => {
+        if (list && list.length > 0) setClubs(list);
+      })
+      .catch(() => {});
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const h = params.get("home");
@@ -84,11 +124,12 @@ export default function MatchPredictorPage() {
   }, []);
 
   useEffect(() => {
-    syncLiveForm(homeTeam, awayTeam, false);
+    syncLiveForm(homeTeam, awayTeam, true);
   }, [homeTeam, awayTeam]);
 
   const triggerPredict = async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await predictMatchOutcome({
         home_team: homeTeam,
@@ -96,28 +137,33 @@ export default function MatchPredictorPage() {
         home_possession: homePossession,
         home_shots: homeShots,
         away_shots: awayShots,
-        home_goals: homeGoals,
-        away_goals: awayGoals,
+        home_goals: predictionMode === "in_play" ? homeGoals : 0,
+        away_goals: predictionMode === "in_play" ? awayGoals : 0,
         home_form_points: homeForm,
         away_form_points: awayForm,
+        prediction_mode: predictionMode,
+        match_minute: matchMinute,
         referee_name: selectedReferee.name,
         referee_yellows_per_game: selectedReferee.yellows,
         referee_strictness_index: selectedReferee.strictness,
       });
       setPrediction(res);
-    } catch {
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Unable to reach Match Prediction engine.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    const t = setTimeout(triggerPredict, 150);
+    const t = setTimeout(triggerPredict, 120);
     return () => clearTimeout(t);
   }, [
     homeTeam,
     awayTeam,
     selectedReferee,
+    predictionMode,
+    matchMinute,
     homePossession,
     homeShots,
     awayShots,
@@ -132,9 +178,15 @@ export default function MatchPredictorPage() {
     setAwayTeam(away);
   };
 
-  const pHome = prediction?.probabilities["Home Win"] || 50;
-  const pDraw = prediction?.probabilities["Draw"] || 25;
-  const pAway = prediction?.probabilities["Away Win"] || 25;
+  const pHome = prediction?.probabilities["Home Win"] ?? 45;
+  const pDraw = prediction?.probabilities["Draw"] ?? 27;
+  const pAway = prediction?.probabilities["Away Win"] ?? 28;
+  const outcomeTitle =
+    prediction?.predicted_outcome === "Home Win"
+      ? `${homeTeam} Win`
+      : prediction?.predicted_outcome === "Away Win"
+      ? `${awayTeam} Win`
+      : prediction?.predicted_outcome || "Simulating...";
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
@@ -278,22 +330,47 @@ export default function MatchPredictorPage() {
             <Sparkles size={14} className="text-cohere-coral shrink-0" />
             <span>
               {clubFormInfo?.home || clubFormInfo?.away
-                ? `Live Table Form: ${homeTeam} (#${clubFormInfo?.home?.rank ?? "?"} • ${
-                    clubFormInfo?.home?.ppg ?? "-"
-                  } PPG) vs ${awayTeam} (#${clubFormInfo?.away?.rank ?? "?"} • ${
-                    clubFormInfo?.away?.ppg ?? "-"
-                  } PPG)`
-                : "Adjust levers below to simulate in-game tactical shifts"}
+                ? `${clubFormInfo?.source === "espn_live" ? "Live Table Form" : "Club Rating Baseline"}: ${homeTeam} (${
+                    clubFormInfo?.home?.rank ? `#${clubFormInfo.home.rank} • ` : ""
+                  }${clubFormInfo?.home?.ppg ?? "-"} PPG) vs ${awayTeam} (${
+                    clubFormInfo?.away?.rank ? `#${clubFormInfo.away.rank} • ` : ""
+                  }${clubFormInfo?.away?.ppg ?? "-"} PPG)`
+                : "Adjust levers below to calibrate pre-match tactical edge"}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-sm border border-cohere-hairline bg-cohere-soft-stone p-0.5 text-xs font-mono">
+              <button
+                type="button"
+                onClick={() => setPredictionMode("pre_match")}
+                className={`px-2.5 py-1.5 rounded-sm transition-all ${
+                  predictionMode === "pre_match"
+                    ? "bg-white text-cohere-primary font-bold shadow-xs"
+                    : "text-cohere-muted hover:text-cohere-ink"
+                }`}
+              >
+                Pre-Match Forecast
+              </button>
+              <button
+                type="button"
+                onClick={() => setPredictionMode("in_play")}
+                className={`px-2.5 py-1.5 rounded-sm transition-all ${
+                  predictionMode === "in_play"
+                    ? "bg-white text-cohere-coral font-bold shadow-xs"
+                    : "text-cohere-muted hover:text-cohere-ink"
+                }`}
+              >
+                In-Play Live Sim
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => syncLiveForm(homeTeam, awayTeam, true)}
               disabled={syncingForm}
-              className="button-pill-outline text-xs py-2 px-3.5"
+              className="button-pill-outline text-xs py-2 px-3.5 flex items-center gap-1.5"
             >
-              {syncingForm ? "Syncing..." : "Sync Live Table Form"}
+              <RotateCcw size={12} className={syncingForm ? "animate-spin" : ""} />
+              <span>{syncingForm ? "Syncing..." : "Sync Live Table Form"}</span>
             </button>
             <button
               type="button"
@@ -315,6 +392,11 @@ export default function MatchPredictorPage() {
             </button>
           </div>
         </div>
+        {errorMsg && (
+          <div className="mt-3 px-3 py-2 rounded-sm bg-red-500/10 border border-red-500/30 text-xs text-red-600 font-mono">
+            {errorMsg}
+          </div>
+        )}
       </div>
 
       {/* 2-Column */}
@@ -323,7 +405,8 @@ export default function MatchPredictorPage() {
         <div className="lg:col-span-6 product-card space-y-5">
           <div className="flex items-center justify-between pb-3 border-b border-cohere-hairline">
             <div className="text-sm font-bold text-cohere-primary flex items-center gap-2">
-              <Flame className="w-4 h-4 text-cohere-coral" /> Matchday Tactical Levers
+              <Flame className="w-4 h-4 text-cohere-coral" />
+              {predictionMode === "in_play" ? "In-Play Live Tactical State" : "Pre-Match Tactical Levers"}
             </div>
             {loading && <span className="text-xs text-cohere-coral animate-pulse">Computing XGBoost...</span>}
           </div>
@@ -341,7 +424,7 @@ export default function MatchPredictorPage() {
                 />
                 {homeTeam}: {homePossession}%
               </span>
-              <span className="text-cohere-slate font-mono">Possession Share</span>
+              <span className="text-cohere-slate font-mono">Expected Possession</span>
               <span className="text-cohere-action-blue font-bold flex items-center gap-1">
                 {awayTeam}: {100 - homePossession}%
                 <Image
@@ -363,43 +446,11 @@ export default function MatchPredictorPage() {
             />
           </div>
 
-          {/* Goals */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="text-cohere-ink">{homeTeam} Goals</span>
-                <span className="text-cohere-coral font-bold">{homeGoals}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={5}
-                value={homeGoals}
-                onChange={(e) => setHomeGoals(Number(e.target.value))}
-                className="w-full accent-[#ff7759] cursor-pointer"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="text-cohere-ink">{awayTeam} Goals</span>
-                <span className="text-cohere-action-blue font-bold">{awayGoals}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={5}
-                value={awayGoals}
-                onChange={(e) => setAwayGoals(Number(e.target.value))}
-                className="w-full accent-[#1863dc] cursor-pointer"
-              />
-            </div>
-          </div>
-
           {/* Shots */}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="text-cohere-ink">{homeTeam} Shots</span>
+                <span className="text-cohere-ink">{homeTeam} Expected Shots</span>
                 <span className="text-cohere-coral font-bold">{homeShots}</span>
               </div>
               <input
@@ -413,7 +464,7 @@ export default function MatchPredictorPage() {
             </div>
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="text-cohere-ink">{awayTeam} Shots</span>
+                <span className="text-cohere-ink">{awayTeam} Expected Shots</span>
                 <span className="text-cohere-action-blue font-bold">{awayShots}</span>
               </div>
               <input
@@ -432,7 +483,7 @@ export default function MatchPredictorPage() {
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
                 <span className="text-cohere-ink">{homeTeam} Form (L5)</span>
-                <span className="text-cohere-coral font-bold">{homeForm} pts</span>
+                <span className="text-cohere-coral font-bold">{homeForm} / 15 pts</span>
               </div>
               <input
                 type="range"
@@ -446,7 +497,7 @@ export default function MatchPredictorPage() {
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
                 <span className="text-cohere-ink">{awayTeam} Form (L5)</span>
-                <span className="text-cohere-action-blue font-bold">{awayForm} pts</span>
+                <span className="text-cohere-action-blue font-bold">{awayForm} / 15 pts</span>
               </div>
               <input
                 type="range"
@@ -458,6 +509,60 @@ export default function MatchPredictorPage() {
               />
             </div>
           </div>
+
+          {/* In-Play Scoreline + Minute (Only when In-Play Live Sim is active) */}
+          {predictionMode === "in_play" && (
+            <div className="p-3.5 rounded-lg bg-cohere-soft-stone border border-cohere-hairline space-y-3">
+              <div className="flex items-center justify-between text-xs font-mono font-bold text-cohere-coral uppercase">
+                <span>Live Scoreline & Match Clock</span>
+                <span>{matchMinute}&apos;</span>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="flex justify-between text-xs font-semibold mb-1">
+                    <span className="text-cohere-ink">{homeTeam} Live Goals</span>
+                    <span className="text-cohere-coral font-bold">{homeGoals}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    value={homeGoals}
+                    onChange={(e) => setHomeGoals(Number(e.target.value))}
+                    className="w-full accent-[#ff7759] cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-semibold mb-1">
+                    <span className="text-cohere-ink">{awayTeam} Live Goals</span>
+                    <span className="text-cohere-action-blue font-bold">{awayGoals}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={5}
+                    value={awayGoals}
+                    onChange={(e) => setAwayGoals(Number(e.target.value))}
+                    className="w-full accent-[#1863dc] cursor-pointer"
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-xs font-semibold mb-1">
+                  <span className="text-cohere-ink">Elapsed Match Minute</span>
+                  <span className="text-cohere-primary font-bold">{matchMinute}&apos;</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={90}
+                  value={matchMinute}
+                  onChange={(e) => setMatchMinute(Number(e.target.value))}
+                  className="w-full accent-[#39594d] cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Referee Selection & Impact Levers */}
           <div>
@@ -486,20 +591,48 @@ export default function MatchPredictorPage() {
         <div className="lg:col-span-6 space-y-5">
           {/* Hero */}
           <div className="agent-console-card p-6 relative overflow-hidden">
-            <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Projected Match Result</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">
+                {predictionMode === "in_play" ? `In-Play Projected Result (${matchMinute}')` : "Pre-Match Projected Result"}
+              </div>
+              {prediction?.projected_score && (
+                <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-sm bg-white/10 text-white border border-white/15">
+                  Proj xG: {prediction.projected_score.home_xg.toFixed(2)} – {prediction.projected_score.away_xg.toFixed(2)}
+                </span>
+              )}
+            </div>
             <div className="text-3xl sm:text-4xl text-cohere-coral mt-2 font-display font-medium tracking-tight">
-              {prediction ? prediction.predicted_outcome : "Simulating..."}
+              {outcomeTitle}
             </div>
-            <div className="text-xs text-white/70 mt-2 flex items-center gap-1.5">
-              <CheckCircle className="w-3.5 h-3.5 text-cohere-coral" />
-              Model Confidence: {prediction ? `${prediction.confidence}%` : "—%"}
+            <div className="text-xs text-white/80 mt-2 flex flex-wrap items-center gap-3">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle className="w-3.5 h-3.5 text-cohere-coral" />
+                Win Confidence: {prediction ? `${prediction.confidence}%` : "—%"}
+              </span>
+              {prediction?.fair_odds && (
+                <span className="font-mono text-white/60">
+                  Fair Odds: {prediction.fair_odds["Home Win"]} / {prediction.fair_odds["Draw"]} / {prediction.fair_odds["Away Win"]}
+                </span>
+              )}
             </div>
+            {prediction?.key_drivers && prediction.key_drivers.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
+                {prediction.key_drivers.map((drv) => (
+                  <span
+                    key={drv}
+                    className="text-[11px] font-mono px-2 py-0.5 rounded-sm bg-white/10 text-white/90"
+                  >
+                    {drv}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Probability Bars */}
           <div className="cohere-card-white space-y-5">
             <div className="text-sm font-bold text-cohere-primary flex items-center gap-2">
-              <BarChart2 className="w-4 h-4 text-cohere-coral" /> Calibrated Probability Breakdown
+              <BarChart2 className="w-4 h-4 text-cohere-coral" /> Calibrated 3-Way Probability Matrix
             </div>
 
             <div>
@@ -521,7 +654,7 @@ export default function MatchPredictorPage() {
                   className="h-full bg-cohere-coral rounded-full"
                   initial={{ width: 0 }}
                   animate={{ width: `${pHome}%` }}
-                  transition={{ duration: 0.5 }}
+                  transition={{ duration: 0.4 }}
                 />
               </div>
             </div>
@@ -541,7 +674,7 @@ export default function MatchPredictorPage() {
                   className="h-full bg-cohere-slate rounded-full"
                   initial={{ width: 0 }}
                   animate={{ width: `${pDraw}%` }}
-                  transition={{ duration: 0.5 }}
+                  transition={{ duration: 0.4 }}
                 />
               </div>
             </div>
@@ -565,7 +698,7 @@ export default function MatchPredictorPage() {
                   className="h-full bg-cohere-action-blue rounded-full"
                   initial={{ width: 0 }}
                   animate={{ width: `${pAway}%` }}
-                  transition={{ duration: 0.5 }}
+                  transition={{ duration: 0.4 }}
                 />
               </div>
             </div>
@@ -578,9 +711,17 @@ export default function MatchPredictorPage() {
         <PitchCanvas
           homeTeamName={homeTeam}
           awayTeamName={awayTeam}
-          homeScore={homeGoals}
-          awayScore={awayGoals}
-          matchMinute="74'"
+          homeScore={
+            predictionMode === "in_play"
+              ? homeGoals
+              : Math.round(prediction?.projected_score?.home_xg ?? 2)
+          }
+          awayScore={
+            predictionMode === "in_play"
+              ? awayGoals
+              : Math.round(prediction?.projected_score?.away_xg ?? 1)
+          }
+          matchMinute={predictionMode === "in_play" ? `${matchMinute}'` : "PRE-MATCH"}
         />
       </div>
     </div>

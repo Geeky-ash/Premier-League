@@ -49,10 +49,12 @@ class MatchPredictRequest(BaseModel):
     home_possession: float = Field(55.0, ge=20.0, le=80.0, description="Expected home possession percentage")
     home_shots: int = Field(15, ge=1, le=40, description="Expected home shots")
     away_shots: int = Field(9, ge=1, le=40, description="Expected away shots")
-    home_goals: int = Field(2, ge=0, le=10, description="Recent average home goals")
-    away_goals: int = Field(1, ge=0, le=10, description="Recent average away goals")
+    home_goals: int = Field(0, ge=0, le=10, description="Current live home goals (used only in in_play mode)")
+    away_goals: int = Field(0, ge=0, le=10, description="Current live away goals (used only in in_play mode)")
     home_form_points: float = Field(10.0, ge=0.0, le=15.0, description="Home form points over last 5 matches")
     away_form_points: float = Field(6.0, ge=0.0, le=15.0, description="Away form points over last 5 matches")
+    prediction_mode: Optional[str] = Field("pre_match", description="Simulation mode: 'pre_match' or 'in_play'")
+    match_minute: Optional[int] = Field(65, ge=1, le=95, description="Elapsed match minute for in_play simulation")
     referee_name: Optional[str] = Field("Anthony Taylor", description="Assigned match referee")
     referee_yellows_per_game: Optional[float] = Field(4.62, description="Referee historical yellow cards per game")
     referee_strictness_index: Optional[float] = Field(6.50, description="Calculated referee strictness index (1.0 - 10.0)")
@@ -61,11 +63,15 @@ class MatchPredictRequest(BaseModel):
 class MatchPredictResponse(BaseModel):
     home_team: str
     away_team: str
+    mode: str = "pre_match"
     predicted_outcome: str
     outcome_code: str
     confidence: float
     probabilities: Dict[str, float]
     tactical_diffs: Dict[str, float]
+    projected_score: Optional[Dict[str, float]] = None
+    fair_odds: Optional[Dict[str, float]] = None
+    key_drivers: Optional[List[str]] = None
     referee_impact: Optional[Dict[str, Any]] = None
 
 

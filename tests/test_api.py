@@ -440,6 +440,72 @@ def test_sqlite_auth_favorites_alerts_logs_and_club_form(client: TestClient):
     assert res_form.status_code == 200
     form_data = res_form.json()
     assert "source" in form_data
+    assert "recommended" in form_data
+
+
+def test_match_predictor_leakage_free_and_inplay_modes(client: TestClient):
+    """Ensures pre-match prediction respects club strength & tactics without goal leakage, and in_play handles live scorelines."""
+    # 1. Pre-match strong away favorite with 0-0 scoreline must predict Away Win (not 99% Draw!)
+    away_fav_res = client.post(
+        "/api/v1/predict/match-outcome",
+        json={
+            "home_team": "Southampton",
+            "away_team": "Manchester City",
+            "home_possession": 35.0,
+            "home_shots": 7,
+            "away_shots": 20,
+            "home_goals": 0,
+            "away_goals": 0,
+            "home_form_points": 4.0,
+            "away_form_points": 14.0,
+            "prediction_mode": "pre_match",
+        },
+    )
+    assert away_fav_res.status_code == 200
+    away_data = away_fav_res.json()
+    assert away_data["predicted_outcome"] == "Away Win"
+    assert abs(sum(away_data["probabilities"].values()) - 100.0) < 0.2
+    assert away_data["projected_score"]["away_xg"] > away_data["projected_score"]["home_xg"]
+
+    # 2. Pre-match ignores bogus 2-1 scoreline inputs when prediction_mode == 'pre_match'
+    weak_home_res = client.post(
+        "/api/v1/predict/match-outcome",
+        json={
+            "home_team": "Southampton",
+            "away_team": "Manchester City",
+            "home_possession": 35.0,
+            "home_shots": 7,
+            "away_shots": 20,
+            "home_goals": 2,
+            "away_goals": 1,
+            "home_form_points": 4.0,
+            "away_form_points": 14.0,
+            "prediction_mode": "pre_match",
+        },
+    )
+    assert weak_home_res.status_code == 200
+    assert weak_home_res.json()["probabilities"] == away_data["probabilities"]
+
+    # 3. In-play mode adjusts live probabilities based on scoreline and match_minute
+    inplay_res = client.post(
+        "/api/v1/predict/match-outcome",
+        json={
+            "home_team": "Southampton",
+            "away_team": "Manchester City",
+            "home_possession": 35.0,
+            "home_shots": 7,
+            "away_shots": 20,
+            "home_goals": 2,
+            "away_goals": 0,
+            "home_form_points": 4.0,
+            "away_form_points": 14.0,
+            "prediction_mode": "in_play",
+            "match_minute": 82,
+        },
+    )
+    assert inplay_res.status_code == 200
+    inplay_data = inplay_res.json()
+    assert inplay_data["probabilities"]["Home Win"] > away_data["probabilities"]["Home Win"] + 30.0
 
 
 

@@ -329,6 +329,7 @@ def generate_curated_fallback_data() -> Tuple[Path, Path]:
     }
 
     match_dates = [f"2023-08-{(d % 28) + 1:02d}" for d in range(380)]
+    match_rng = random.Random(42)
 
     for i in range(len(clubs)):
         for j in range(len(clubs)):
@@ -336,37 +337,44 @@ def generate_curated_fallback_data() -> Tuple[Path, Path]:
                 continue
             home = clubs[i]
             away = clubs[j]
-            home_strength = team_strengths.get(home, 70.0) + 4.0  # +4 home advantage
-            away_strength = team_strengths.get(away, 70.0)
+            base_h = team_strengths.get(home, 72.0)
+            base_a = team_strengths.get(away, 72.0)
 
-            diff = home_strength - away_strength
-            # Generate scores based on strength diff
-            if diff > 10:
-                h_goals = random.choice([2, 3, 4, 1])
-                a_goals = random.choice([0, 1, 0, 2])
-            elif diff > 0:
-                h_goals = random.choice([1, 2, 2, 0])
-                a_goals = random.choice([0, 1, 2, 1])
-            elif diff > -10:
-                h_goals = random.choice([0, 1, 1, 2])
-                a_goals = random.choice([1, 2, 2, 0])
-            else:
-                h_goals = random.choice([0, 1, 0])
-                a_goals = random.choice([2, 3, 1])
+            home_form = max(2, min(15, round(7.5 + (base_h - 75.0) * 0.38 + match_rng.randint(-3, 3))))
+            away_form = max(1, min(15, round(7.0 + (base_a - 75.0) * 0.38 + match_rng.randint(-3, 3))))
 
-            if h_goals > a_goals:
-                res = "H"
-            elif h_goals < a_goals:
-                res = "A"
-            else:
-                res = "D"
+            effective_diff = (base_h + 4.0 - base_a) + (home_form - away_form) * 0.75
 
-            home_shots = max(h_goals + random.randint(4, 14), 5)
-            away_shots = max(a_goals + random.randint(3, 11), 3)
-            home_poss = min(78, max(28, int(50 + (diff * 1.5) + random.randint(-5, 5))))
+            home_poss = min(76, max(26, int(round(50.0 + effective_diff * 0.85 + match_rng.randint(-5, 5)))))
             away_poss = 100 - home_poss
-            home_sot = min(home_shots, max(h_goals, int(home_shots * random.uniform(0.3, 0.6))))
-            away_sot = min(away_shots, max(a_goals, int(away_shots * random.uniform(0.3, 0.6))))
+            home_shots = min(28, max(4, int(round(12.0 + effective_diff * 0.28 + match_rng.randint(-3, 4)))))
+            away_shots = min(26, max(3, int(round(11.0 - effective_diff * 0.24 + match_rng.randint(-3, 4)))))
+
+            tactical_edge = effective_diff + (home_shots - away_shots) * 0.45 + (home_poss - 50.0) * 0.12
+            if tactical_edge > 12:
+                res = match_rng.choices(["H", "D", "A"], weights=[0.74, 0.17, 0.09], k=1)[0]
+            elif tactical_edge > 4:
+                res = match_rng.choices(["H", "D", "A"], weights=[0.56, 0.26, 0.18], k=1)[0]
+            elif tactical_edge > -4:
+                res = match_rng.choices(["H", "D", "A"], weights=[0.40, 0.30, 0.30], k=1)[0]
+            elif tactical_edge > -12:
+                res = match_rng.choices(["H", "D", "A"], weights=[0.22, 0.26, 0.52], k=1)[0]
+            else:
+                res = match_rng.choices(["H", "D", "A"], weights=[0.11, 0.18, 0.71], k=1)[0]
+
+            if res == "H":
+                margin = match_rng.choices([1, 2, 3], weights=[0.58, 0.30, 0.12], k=1)[0]
+                a_goals = match_rng.choices([0, 1, 2], weights=[0.55, 0.35, 0.10], k=1)[0]
+                h_goals = a_goals + margin
+            elif res == "A":
+                margin = match_rng.choices([1, 2, 3], weights=[0.60, 0.30, 0.10], k=1)[0]
+                h_goals = match_rng.choices([0, 1, 2], weights=[0.55, 0.35, 0.10], k=1)[0]
+                a_goals = h_goals + margin
+            else:
+                h_goals = a_goals = match_rng.choices([0, 1, 2], weights=[0.28, 0.50, 0.22], k=1)[0]
+
+            home_sot = min(home_shots, max(h_goals, int(home_shots * match_rng.uniform(0.32, 0.58))))
+            away_sot = min(away_shots, max(a_goals, int(away_shots * match_rng.uniform(0.30, 0.56))))
 
             match_list.append({
                 "match_id": match_id,
@@ -382,8 +390,8 @@ def generate_curated_fallback_data() -> Tuple[Path, Path]:
                 "away_shots_on_target": away_sot,
                 "home_possession": home_poss,
                 "away_possession": away_poss,
-                "home_form_points_last_5": random.randint(3, 15),
-                "away_form_points_last_5": random.randint(1, 13),
+                "home_form_points_last_5": home_form,
+                "away_form_points_last_5": away_form,
             })
             match_id += 1
 

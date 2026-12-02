@@ -34,10 +34,8 @@ PROCESSED_DATA_PATH: Path = PROJECT_ROOT / "data" / "processed" / "cleaned_match
 MODEL_OUTPUT_PATH: Path = PROJECT_ROOT / "models" / "saved" / "match_predictor.joblib"
 MODEL_PKL_PATH: Path = PROJECT_ROOT / "models" / "saved" / "match_outcome_xgb.pkl"
 
-# Feature definitions including Referee Impact Engine features
+# Pre-match & tactical features (strictly zero goal-target leakage)
 MATCH_FEATURES: List[str] = [
-    "home_goals",
-    "away_goals",
     "home_shots",
     "away_shots",
     "home_possession",
@@ -45,7 +43,6 @@ MATCH_FEATURES: List[str] = [
     "home_advantage",
     "home_form_points_last_5",
     "away_form_points_last_5",
-    "goal_difference",
     "shot_difference",
     "possession_difference",
     "form_difference",
@@ -96,9 +93,13 @@ def train_match_model(
     )
 
     classifier = xgb.XGBClassifier(
-        n_estimators=85,
+        n_estimators=95,
         max_depth=3,
-        learning_rate=0.08,
+        learning_rate=0.05,
+        subsample=0.85,
+        colsample_bytree=0.85,
+        min_child_weight=4,
+        reg_lambda=2.5,
         objective="multi:softprob",
         num_class=3,
         eval_metric="mlogloss",

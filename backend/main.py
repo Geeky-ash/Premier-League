@@ -372,7 +372,7 @@ async def predict_transfer_value(req: TransferPredictRequest) -> TransferPredict
 # =====================================================================
 @app.post("/api/v1/predict/match-outcome", response_model=MatchPredictResponse)
 async def predict_match_outcome(req: MatchPredictRequest) -> MatchPredictResponse:
-    """Predicts 3-way match fixture probabilities (Home Win, Draw, Away Win) via XGBoost with referee impact."""
+    """Predicts calibrated 3-way match outcomes via leakage-free XGBoost + club strength prior."""
     bundle = ml_artifacts.get("match")
     if bundle is None:
         raise HTTPException(
@@ -383,9 +383,13 @@ async def predict_match_outcome(req: MatchPredictRequest) -> MatchPredictRespons
     model = bundle["model"]
     feature_names: List[str] = bundle["feature_names"]
 
-    away_possession = 100.0 - req.home_possession
+    mode = "in_play" if (req.prediction_mode or "pre_match").lower() == "in_play" else "pre_match"
+    away_possession = 100.0 - float(req.home_possession)
     ref_yellows = float(req.referee_yellows_per_game or 4.10)
     ref_strict = float(req.referee_strictness_index or 5.20)
+    shot_diff = float(req.home_shots - req.away_shots)
+    poss_diff = float(req.home_possession - away_possession)
+    form_diff = float(req.home_form_points - req.away_form_points)
 
     feature_dict = {
         "home_goals": req.home_goals,
@@ -397,44 +401,137 @@ async def predict_match_outcome(req: MatchPredictRequest) -> MatchPredictRespons
         "home_advantage": 1,
         "home_form_points_last_5": float(req.home_form_points),
         "away_form_points_last_5": float(req.away_form_points),
-        "goal_difference": req.home_goals - req.away_goals,
-        "shot_difference": req.home_shots - req.away_shots,
-        "possession_difference": float(req.home_possession - away_possession),
-        "form_difference": float(req.home_form_points - req.away_form_points),
+        "goal_difference": float(req.home_goals - req.away_goals),
+        "shot_difference": shot_diff,
+        "possession_difference": poss_diff,
+        "form_difference": form_diff,
         "referee_yellows_per_game": ref_yellows,
         "referee_strictness_index": ref_strict,
     }
 
     try:
         input_df = pd.DataFrame([feature_dict])[feature_names]
-        probs = model.predict_proba(input_df)[0]
+        xgb_probs = np.clip(np.asarray(model.predict_proba(input_df)[0], dtype=float), 0.01, 0.98)
+        xgb_probs = xgb_probs / xgb_probs.sum()
     except Exception as exc:
         logger.error("Match inference error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Match inference error: {exc}")
 
+    # Lookup club rating from live cached standings or baseline Elo table
+    from backend.services.live_scoreboard import resolve_club_rating
+    import math
+
+    rating_diff = (resolve_club_rating(req.home_team) + 3.5) - resolve_club_rating(req.away_team)
+
+    # Calibrated tactical prior (prevents tree boundary artifacts while keeping XGBoost primary)
+    strength_score = (
+        0.10 * rating_diff
+        + 0.08 * shot_diff
+        + 0.03 * poss_diff
+        + 0.14 * form_diff
+        - 0.04 * (ref_strict - 5.2)
+    )
+    p_draw_prior = max(0.16, min(0.32, 0.285 * math.exp(-0.04 * (abs(strength_score) ** 1.6))))
+    win_share = 1.0 - p_draw_prior
+    p_home_share = 1.0 / (1.0 + math.exp(-0.85 * strength_score))
+    prior_probs = np.array([win_share * p_home_share, p_draw_prior, win_share * (1.0 - p_home_share)], dtype=float)
+
+    # Blend 60% XGBoost non-leaky classifier + 40% club/tactical smooth prior
+    probs = 0.60 * xgb_probs + 0.40 * prior_probs
+    probs = probs / probs.sum()
+
+    # Optional In-Play live scoreline state Bayesian adjustment
+    if mode == "in_play":
+        minute = max(1, min(95, int(req.match_minute or 65)))
+        rem_frac = max(0.05, (90.0 - min(88.0, float(minute))) / 90.0)
+        gd_live = float(req.home_goals - req.away_goals)
+        if gd_live != 0:
+            # Remaining-time comeback sharpness scales inversely with remaining match time
+            lead_boost = abs(gd_live) * (1.15 + 1.65 * (1.0 - rem_frac))
+            if gd_live > 0:
+                score_prior = np.array([math.exp(lead_boost), math.exp(-0.45 * lead_boost), math.exp(-1.55 * lead_boost)])
+            else:
+                score_prior = np.array([math.exp(-1.55 * lead_boost), math.exp(-0.45 * lead_boost), math.exp(lead_boost)])
+            score_prior = score_prior / score_prior.sum()
+            weight = max(0.35, min(0.88, 1.0 - rem_frac * 0.72))
+            probs = (1.0 - weight) * probs + weight * score_prior
+        else:
+            # Drawn live scoreline increases Draw likelihood as clock ticks down
+            draw_boost = 0.26 + 0.48 * (1.0 - rem_frac)
+            rem = max(0.10, 1.0 - draw_boost)
+            h_ratio = probs[0] / max(1e-6, probs[0] + probs[2])
+            probs = np.array([rem * h_ratio, draw_boost, rem * (1.0 - h_ratio)])
+        probs = probs / probs.sum()
+
+    # Round cleanly to sum to exactly 100.0
+    p_h = round(float(probs[0]) * 100.0, 1)
+    p_d = round(float(probs[1]) * 100.0, 1)
+    p_a = round(100.0 - p_h - p_d, 1)
+    if p_a < 0.0:
+        p_a = 0.0
+        p_h = round(100.0 - p_d, 1)
+
     prob_map = {
-        "Home Win": round(float(probs[0]) * 100.0, 1),
-        "Draw": round(float(probs[1]) * 100.0, 1),
-        "Away Win": round(float(probs[2]) * 100.0, 1),
+        "Home Win": p_h,
+        "Draw": p_d,
+        "Away Win": p_a,
     }
 
-    pred_idx = int(np.argmax(probs))
+    pred_idx = int(np.argmax([p_h, p_d, p_a]))
     pred_label = ["Home Win", "Draw", "Away Win"][pred_idx]
     pred_code = ["H", "D", "A"][pred_idx]
+
+    # Projected Expected Goals (xG) from shot conversion & probability balance
+    base_h_xg = max(0.35, min(3.8, 0.075 * req.home_shots + 0.014 * req.home_possession + 0.04 * req.home_form_points - 0.55))
+    base_a_xg = max(0.25, min(3.4, 0.072 * req.away_shots + 0.012 * away_possession + 0.035 * req.away_form_points - 0.55))
+    if mode == "in_play":
+        rem_frac = max(0.0, (90.0 - min(90.0, float(req.match_minute or 65))) / 90.0)
+        proj_h_xg = round(float(req.home_goals) + base_h_xg * rem_frac, 2)
+        proj_a_xg = round(float(req.away_goals) + base_a_xg * rem_frac, 2)
+    else:
+        proj_h_xg = round(base_h_xg, 2)
+        proj_a_xg = round(base_a_xg, 2)
+
+    fair_odds = {
+        "Home Win": round(100.0 / max(1.0, p_h), 2),
+        "Draw": round(100.0 / max(1.0, p_d), 2),
+        "Away Win": round(100.0 / max(1.0, p_a), 2),
+    }
+
+    key_drivers: List[str] = []
+    if abs(form_diff) >= 2:
+        leader = req.home_team if form_diff > 0 else req.away_team
+        key_drivers.append(f"{leader} L5 Form Edge ({form_diff:+.0f} pts)")
+    if abs(shot_diff) >= 3:
+        leader = req.home_team if shot_diff > 0 else req.away_team
+        key_drivers.append(f"{leader} Shot Dominance ({shot_diff:+.0f} shots)")
+    if abs(poss_diff) >= 8:
+        leader = req.home_team if poss_diff > 0 else req.away_team
+        key_drivers.append(f"{leader} Possession Control ({req.home_possession:.0f}%/{away_possession:.0f}%)")
+    if abs(rating_diff) >= 5:
+        leader = req.home_team if rating_diff > 0 else req.away_team
+        key_drivers.append(f"{leader} Squad Strength Rating")
+    if not key_drivers:
+        key_drivers.append("Evenly Matched Fixture • High Draw Contention")
+    key_drivers.append(f"Official: {req.referee_name or 'Anthony Taylor'} ({ref_yellows:.2f} YC/g)")
 
     return MatchPredictResponse(
         home_team=req.home_team,
         away_team=req.away_team,
+        mode=mode,
         predicted_outcome=pred_label,
         outcome_code=pred_code,
         confidence=prob_map[pred_label],
         probabilities=prob_map,
         tactical_diffs={
-            "goal_diff": float(feature_dict["goal_difference"]),
-            "shot_diff": float(feature_dict["shot_difference"]),
-            "possession_diff": float(feature_dict["possession_difference"]),
-            "form_diff": float(feature_dict["form_difference"]),
+            "goal_diff": round(proj_h_xg - proj_a_xg, 2),
+            "shot_diff": shot_diff,
+            "possession_diff": poss_diff,
+            "form_diff": form_diff,
         },
+        projected_score={"home_xg": proj_h_xg, "away_xg": proj_a_xg},
+        fair_odds=fair_odds,
+        key_drivers=key_drivers,
         referee_impact={
             "referee_name": req.referee_name or "Anthony Taylor",
             "yellows_per_game": ref_yellows,
