@@ -972,6 +972,25 @@ export interface WhyFactor {
   detail: string;
 }
 
+export interface PitchLineupSlot {
+  id: string;
+  name: string;
+  number: number;
+  team: "home" | "away";
+  teamName: string;
+  position: string;
+  zone_label: string;
+  base_x: number;
+  base_y: number;
+  goals: number;
+  assists: number;
+  shots_on_target: number;
+  appearances: number;
+  form_score: number;
+  heat_weight: number;
+  stats: string;
+}
+
 export interface MatchPreviewResponse {
   home_team: string;
   away_team: string;
@@ -981,6 +1000,8 @@ export interface MatchPreviewResponse {
   club_form: LiveClubFormResponse;
   home_top_players: PreviewPlayerCard[];
   away_top_players: PreviewPlayerCard[];
+  home_lineup?: PitchLineupSlot[];
+  away_lineup?: PitchLineupSlot[];
   player_duels: PlayerDuel[];
   why_headline: string;
   why_factors: WhyFactor[];

@@ -287,6 +287,17 @@ async function main() {
     await page.waitForSelector("text=/Live Scoreline/i", { timeout: 5000 });
     await page.locator("main button", { hasText: /Pre-Match Forecast/i }).first().click();
     await page.waitForTimeout(300);
+    const heatLayerBtn = page.locator("main button", { hasText: /Manchester City Zones/i }).first();
+    if (await heatLayerBtn.count()) {
+      await heatLayerBtn.click();
+      await page.waitForTimeout(250);
+    }
+    const animBtn = page.locator("main button", { hasText: /Animate Sim/i }).first();
+    if (await animBtn.count()) {
+      await animBtn.click();
+      await page.waitForTimeout(250);
+      await page.locator("main button", { hasText: /Pause Sim/i }).first().click();
+    }
 
     await page.goto(`${BASE}/opposition`, { waitUntil: "domcontentloaded" });
     const clubBtn = page.locator("main button", { hasText: /Manchester City/i }).first();

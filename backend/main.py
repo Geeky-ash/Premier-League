@@ -1769,6 +1769,8 @@ async def api_get_live_match_preview(
         "club_form": form_data,
         "home_top_players": h_top,
         "away_top_players": a_top,
+        "home_lineup": ctx.get("home_lineup", []),
+        "away_lineup": ctx.get("away_lineup", []),
         "player_duels": ctx["player_duels"],
         "why_headline": why_headline,
         "why_factors": why_factors,

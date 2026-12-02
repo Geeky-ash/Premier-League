@@ -827,7 +827,7 @@ export default function MatchPredictorPage() {
         </div>
       )}
 
-      {/* ── 11v11 Tactical Pitch Canvas (Stitch Visualizer) ── */}
+      {/* ── 11v11 Simulated Predicted Heatmap & Player Zone Pitch Canvas ── */}
       <div className="mt-8">
         <PitchCanvas
           homeTeamName={homeTeam}
@@ -843,6 +843,15 @@ export default function MatchPredictorPage() {
               : Math.round(prediction?.projected_score?.away_xg ?? 1)
           }
           matchMinute={predictionMode === "in_play" ? `${matchMinute}'` : "PRE-MATCH"}
+          homeLineup={previewIntel?.home_lineup}
+          awayLineup={previewIntel?.away_lineup}
+          homePossession={homePossession}
+          homeShots={homeShots}
+          awayShots={awayShots}
+          homeForm={homeForm}
+          awayForm={awayForm}
+          homeWinProb={pHome}
+          awayWinProb={pAway}
         />
       </div>
     </div>

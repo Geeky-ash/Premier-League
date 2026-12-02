@@ -1400,8 +1400,82 @@ def fetch_team_roster_leaders(
 
     players.sort(key=lambda x: (x["form_score"], x["goals"] * 3 + x["assists"] * 2, x["appearances"]), reverse=True)
     if players:
-        _cache_set(cache_key, players[:15], 180)
-    return players[:15]
+        _cache_set(cache_key, players[:24], 180)
+    return players[:24]
+
+
+_FORMATION_SLOTS: List[Tuple[str, Tuple[str, ...], float, float, str]] = [
+    ("GK", ("GK",), 6.5, 50.0, "Goalkeeper Box"),
+    ("LB", ("DF",), 22.0, 17.0, "Left Flank Defensive Third"),
+    ("CB", ("DF",), 19.0, 38.0, "Left Center-Back Zone"),
+    ("CB", ("DF",), 19.0, 62.0, "Right Center-Back Zone"),
+    ("RB", ("DF",), 22.0, 83.0, "Right Flank Defensive Third"),
+    ("DM", ("MF", "DF"), 33.0, 44.0, "Deep Pivot & Central Corridor"),
+    ("CM", ("MF",), 36.0, 66.0, "Right Central Half-Space"),
+    ("AM", ("MF", "FW"), 44.5, 48.0, "Zone 14 / Attacking Pocket"),
+    ("LW", ("FW", "MF"), 46.5, 16.0, "Left Wing & Final Third"),
+    ("ST", ("FW",), 48.5, 50.0, "Penalty Box & Central Spearhead"),
+    ("RW", ("FW", "MF"), 46.5, 84.0, "Right Half-Space & Byline"),
+]
+
+
+def build_projected_pitch_xi(roster: List[Dict[str, Any]], team_name: str, side: str) -> List[Dict[str, Any]]:
+    """Slotted 11-player tactical XI with ground-zone coordinates and performance heat weight."""
+    used_ids: set = set()
+    xi: List[Dict[str, Any]] = []
+
+    for idx, (slot_role, pos_prefs, bx, by, zone_desc) in enumerate(_FORMATION_SLOTS):
+        picked: Optional[Dict[str, Any]] = None
+        for pref in pos_prefs:
+            for p in roster:
+                pid = p.get("id") or p.get("name")
+                if pid not in used_ids and p.get("position") == pref:
+                    picked = p
+                    break
+            if picked:
+                break
+        if picked is None:
+            for p in roster:
+                pid = p.get("id") or p.get("name")
+                if pid not in used_ids:
+                    picked = p
+                    break
+
+        if picked is None:
+            picked = _pick_duel_candidate([], (pos_prefs[0],), f"{team_name}-{slot_role}-{idx}", team_name, slot_role)
+
+        used_ids.add(picked.get("id") or picked.get("name") or f"{slot_role}-{idx}")
+        jersey_raw = str(picked.get("jersey") or "").strip()
+        num = int(jersey_raw) if jersey_raw.isdigit() else (idx + 1)
+        x_pct = bx if side == "home" else round(100.0 - bx, 1)
+        y_pct = by if side == "home" else round(100.0 - by, 1)
+        apps = int(picked.get("appearances") or 0)
+        g = int(picked.get("goals") or 0)
+        a = int(picked.get("assists") or 0)
+        sot = int(picked.get("shots_on_target") or 0)
+        fscore = float(picked.get("form_score") or 70.0)
+        heat_weight = round(max(0.45, min(1.5, 0.55 + (fscore - 65.0) / 40.0 + (g * 0.08) + (a * 0.06))), 2)
+
+        xi.append({
+            "id": str(picked.get("id") or _slugify(str(picked.get("name") or ""))),
+            "name": str(picked.get("name") or f"{team_name} {slot_role}"),
+            "number": num,
+            "team": side,
+            "teamName": team_name,
+            "position": slot_role,
+            "zone_label": zone_desc,
+            "base_x": x_pct,
+            "base_y": y_pct,
+            "goals": g,
+            "assists": a,
+            "shots_on_target": sot,
+            "appearances": apps,
+            "form_score": fscore,
+            "heat_weight": heat_weight,
+            "stats": f"{g}G • {a}A • {sot} SoT • Form {fscore} ({apps} apps)",
+        })
+
+    return xi
 
 
 def _pick_duel_candidate(roster: List[Dict[str, Any]], positions: Tuple[str, ...], fallback_name: str, team_name: str, role_label: str) -> Dict[str, Any]:
@@ -1477,5 +1551,7 @@ def build_match_preview_context(
         "form_data": form_data,
         "home_top_players": home_roster[:4],
         "away_top_players": away_roster[:4],
+        "home_lineup": build_projected_pitch_xi(home_roster, home_team, "home"),
+        "away_lineup": build_projected_pitch_xi(away_roster, away_team, "away"),
         "player_duels": player_duels,
     }

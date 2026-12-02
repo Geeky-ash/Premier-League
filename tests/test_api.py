@@ -514,6 +514,10 @@ def test_match_predictor_leakage_free_and_inplay_modes(client: TestClient):
     assert "prediction" in prev_data
     assert len(prev_data.get("why_factors", [])) >= 3
     assert len(prev_data.get("player_duels", [])) == 3
+    assert len(prev_data.get("home_lineup", [])) == 11
+    assert len(prev_data.get("away_lineup", [])) == 11
+    assert "zone_label" in prev_data["home_lineup"][0]
+    assert "heat_weight" in prev_data["home_lineup"][0]
     assert "home_player" in prev_data["player_duels"][0]
     assert "away_player" in prev_data["player_duels"][0]
 
