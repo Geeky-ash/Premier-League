@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import {
   fetchInPlayMatches,
+  fetchAlertsStatus,
+  fetchAlertsLogs,
+  AlertsStatusResponse,
+  AlertsLogsResponse,
   testTelegramAlert,
   subscribeInPlayFouls,
   triggerInPlayFoul,
@@ -25,13 +29,22 @@ import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
 
 export default function InPlayFoulsPage() {
   const [matches, setMatches] = useState<any[]>([]);
+  const [alertsStatus, setAlertsStatus] = useState<AlertsStatusResponse | null>(null);
+  const [alertsLogs, setAlertsLogs] = useState<AlertsLogsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [telegramChatId, setTelegramChatId] = useState("");
+  const [telegramBotToken, setTelegramBotToken] = useState("");
   const [emailInput, setEmailInput] = useState("");
   const [foulThreshold, setFoulThreshold] = useState(2);
   const [alertSuccessToast, setAlertSuccessToast] = useState<string | null>(null);
+  const [alertErrorToast, setAlertErrorToast] = useState<string | null>(null);
   const [testingAlert, setTestingAlert] = useState(false);
+
+  const showError = (msg: string) => {
+    setAlertErrorToast(msg);
+    setTimeout(() => setAlertErrorToast(null), 5000);
+  };
 
   const loadLiveMatches = () => {
     setLoading(true);
@@ -39,6 +52,12 @@ export default function InPlayFoulsPage() {
       .then(setMatches)
       .catch(() => {})
       .finally(() => setLoading(false));
+    fetchAlertsStatus()
+      .then(setAlertsStatus)
+      .catch(() => {});
+    fetchAlertsLogs(15)
+      .then(setAlertsLogs)
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -48,17 +67,22 @@ export default function InPlayFoulsPage() {
   }, []);
 
   const handleTestAlert = async () => {
-    if (!telegramChatId) {
-      alert("Please enter a Telegram Chat ID first!");
+    if (!telegramChatId.trim()) {
+      showError("Please enter a Telegram Chat ID first.");
       return;
     }
     setTestingAlert(true);
     try {
-      const res = await testTelegramAlert(telegramChatId);
+      const res = await testTelegramAlert(
+        telegramChatId.trim(),
+        undefined,
+        telegramBotToken.trim() || undefined
+      );
+      setAlertErrorToast(null);
       setAlertSuccessToast(`Dispatched test notification to chat ID ${telegramChatId}! (${res.status})`);
       setTimeout(() => setAlertSuccessToast(null), 5000);
     } catch (e: any) {
-      alert(`Error sending test: ${e.message}`);
+      showError(`Error sending test: ${e.message}`);
     } finally {
       setTestingAlert(false);
     }
@@ -66,36 +90,58 @@ export default function InPlayFoulsPage() {
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!telegramChatId) return;
+    if (!telegramChatId.trim()) {
+      showError("Telegram Chat ID is required to subscribe.");
+      return;
+    }
     try {
       await subscribeInPlayFouls({
-        chat_id: telegramChatId,
+        chat_id: telegramChatId.trim(),
         foul_threshold: foulThreshold,
         email: emailInput || undefined,
       });
+      setAlertErrorToast(null);
       setAlertSuccessToast(`Subscribed! You will receive live alerts when any player commits ${foulThreshold}+ fouls.`);
       setModalOpen(false);
       setTimeout(() => setAlertSuccessToast(null), 6000);
     } catch (e: any) {
-      alert(`Subscription failed: ${e.message}`);
+      showError(`Subscription failed: ${e.message}`);
     }
   };
 
   const handleSimulateFoulEvent = async (playerName: string, club: string, fouls: number) => {
+    const nextFouls = fouls + 1;
+    // Optimistically reflect incremented foul counter immediately
+    setMatches((prev) =>
+      prev.map((m) => ({
+        ...m,
+        players: (m.players || []).map((p: any) =>
+          p.name === playerName && p.club === club
+            ? {
+                ...p,
+                fouls: nextFouls,
+                threshold_breached: nextFouls >= 2,
+                yellow: p.yellow || nextFouls >= 3,
+              }
+            : p
+        ),
+      }))
+    );
     try {
       const res = await triggerInPlayFoul({
         player_name: playerName,
         club: club,
-        fouls: fouls + 1,
+        fouls: nextFouls,
         minute: 72,
       });
+      setAlertErrorToast(null);
       setAlertSuccessToast(
-        `Foul event triggered for ${playerName} (${fouls + 1} fouls). ${res.alerts_dispatched} alert(s) dispatched to Telegram subscribers!`
+        `Foul event triggered for ${playerName} (${nextFouls} fouls). ${res.alerts_dispatched} alert(s) dispatched to Telegram subscribers!`
       );
       loadLiveMatches();
       setTimeout(() => setAlertSuccessToast(null), 6000);
     } catch (e: any) {
-      alert(`Trigger failed: ${e.message}`);
+      showError(`Trigger failed: ${e.message}`);
     }
   };
 
@@ -115,8 +161,20 @@ export default function InPlayFoulsPage() {
           </p>
         </div>
 
-        {/* Telegram Config CTA */}
-        <div className="flex items-center gap-2.5">
+        {/* Telegram Config CTA & Webhook Mode Pill */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span
+            className={`px-3 py-1.5 rounded-full text-[11px] font-mono font-bold border ${
+              alertsStatus?.telegram_configured
+                ? "bg-cohere-pale-green text-cohere-deep-green border-cohere-deep-green/20"
+                : "bg-cohere-soft-stone text-cohere-slate border-cohere-hairline"
+            }`}
+            title="Set TELEGRAM_BOT_TOKEN in .env to enable live Telegram Bot pushes"
+          >
+            {alertsStatus?.telegram_configured
+              ? "LIVE BOT API CONNECTED"
+              : "SANDBOX WEBHOOK (.env optional)"}
+          </span>
           <button
             type="button"
             onClick={() => setModalOpen(true)}
@@ -147,6 +205,23 @@ export default function InPlayFoulsPage() {
             type="button"
             onClick={() => setAlertSuccessToast(null)}
             className="text-cohere-deep-green/70 hover:text-cohere-deep-green"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Error Notification Toast */}
+      {alertErrorToast && (
+        <div className="p-4 rounded-lg bg-[#fff1ee] border border-cohere-coral/40 text-[#b30000] text-xs flex items-center justify-between shadow-sm animate-slide-up">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle size={16} className="text-cohere-coral shrink-0" />
+            <span className="font-medium">{alertErrorToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAlertErrorToast(null)}
+            className="text-[#b30000]/70 hover:text-[#b30000]"
           >
             <X size={14} />
           </button>
@@ -263,6 +338,79 @@ export default function InPlayFoulsPage() {
         ))}
       </div>
 
+      {/* Persisted Subscriptions & Dispatch Audit Log (SQLite) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="cohere-card-white p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-cohere-hairline pb-2">
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary">
+              Active Foul Subscriptions ({alertsLogs?.subscriptions.length || 0})
+            </span>
+            <span className="text-[10px] font-mono text-cohere-deep-green font-bold">
+              SQLite Persistent + 60s Live Poller
+            </span>
+          </div>
+          {(alertsLogs?.subscriptions || []).length === 0 ? (
+            <div className="text-xs text-cohere-muted font-mono py-4">
+              No active rules yet. Click &quot;Configure Telegram Alerts&quot; above to persist a threshold trigger.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {alertsLogs!.subscriptions.map((sub) => (
+                <div
+                  key={sub.subscription_id}
+                  className="p-2.5 rounded bg-cohere-soft-stone/50 border border-cohere-hairline flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-cohere-primary">
+                      Chat {sub.chat_id} • {sub.player_name}
+                    </div>
+                    <div className="text-[10px] font-mono text-cohere-muted">
+                      Created {sub.created_at.slice(0, 19).replace("T", " ")} UTC
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-white border border-cohere-coral/30 text-cohere-coral font-mono font-bold">
+                    {sub.foul_threshold}+ Fouls
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="cohere-card-white p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-cohere-hairline pb-2">
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary">
+              Recent Webhook Dispatches ({alertsLogs?.dispatches.length || 0})
+            </span>
+            <span className="text-[10px] font-mono text-cohere-slate">Audit Trail</span>
+          </div>
+          {(alertsLogs?.dispatches || []).length === 0 ? (
+            <div className="text-xs text-cohere-muted font-mono py-4">
+              No webhook dispatches recorded yet. Trigger a foul or send a test ping to verify.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {alertsLogs!.dispatches.slice(0, 8).map((d, i) => (
+                <div
+                  key={`${d.alert_id}-${i}`}
+                  className="p-2.5 rounded bg-white border border-cohere-hairline flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-cohere-primary truncate">
+                      [{d.channel.toUpperCase()}] {d.chat_id || d.recipient || "Webhook"}
+                    </div>
+                    <div className="text-[10px] text-cohere-slate truncate">{d.message}</div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-cohere-pale-green text-cohere-deep-green font-mono text-[10px] font-bold shrink-0">
+                    {d.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Telegram Configuration Modal */}
       {modalOpen && (
         <div className="modal-overlay" onClick={() => setModalOpen(false)}>
@@ -323,6 +471,23 @@ export default function InPlayFoulsPage() {
                 <span className="text-[10px] text-cohere-muted block mt-0.5">
                   An alert is instantly dispatched whenever any player reaches this count.
                 </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-mono font-bold text-cohere-ink block mb-1.5">
+                  Optional Bot Token Override (@BotFather)
+                </label>
+                <input
+                  type="password"
+                  placeholder={
+                    alertsStatus?.telegram_configured
+                      ? "Loaded from server TELEGRAM_BOT_TOKEN"
+                      : "Optional: paste Bot Token for live ping test"
+                  }
+                  value={telegramBotToken}
+                  onChange={(e) => setTelegramBotToken(e.target.value)}
+                  className="cohere-input w-full bg-white border border-cohere-hairline text-cohere-ink px-3 py-2 rounded-sm"
+                />
               </div>
 
               <div>

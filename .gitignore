@@ -37,3 +37,8 @@ Thumbs.db
 Desktop.ini
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+# SQLite local persistence & TypeScript incremental cache
+data/app_state.db*
+*.db
+frontend/tsconfig.tsbuildinfo

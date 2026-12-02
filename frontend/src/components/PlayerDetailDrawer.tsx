@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Image from "next/image";
+import Link from "next/link";
 import {
   X,
   TrendingUp,
@@ -10,6 +10,7 @@ import {
   Users,
   BarChart3,
   ExternalLink,
+  Star,
 } from "lucide-react";
 import {
   PlayerRecord,
@@ -19,6 +20,7 @@ import {
   ScoutTwinResponse,
 } from "@/lib/api";
 import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
+import { isFavorited, toggleFavorite } from "@/lib/favorites";
 
 interface Props {
   player: PlayerRecord | null;
@@ -31,9 +33,19 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
   const [transferData, setTransferData] = useState<TransferPredictResponse | null>(null);
   const [scoutData, setScoutData] = useState<ScoutTwinResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [starred, setStarred] = useState(false);
+
+  const playerSlug = player
+    ? player.name
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, "-")
+    : "";
 
   useEffect(() => {
     if (player && open) {
+      setStarred(isFavorited(`player:${playerSlug}`));
       setLoading(true);
       const fetchAll = async () => {
         try {
@@ -109,13 +121,42 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
               <p className="text-xs text-cohere-slate font-mono mt-0.5">
                 {player.position} · Age {player.age} · {player.minutes_played.toLocaleString()} mins
               </p>
-              <div className="mt-2.5 flex items-center gap-2">
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <span className="chip-coral font-mono text-[10px]">{player.position}</span>
                 {player.cluster_archetype && (
                   <span className="chip-pale-green font-mono text-[10px]">
                     {player.cluster_archetype}
                   </span>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleFavorite({
+                      id: `player:${playerSlug}`,
+                      name: player.name,
+                      type: "player",
+                      subtitle: `${player.club} • ${player.position}`,
+                      href: `/player/${playerSlug}`,
+                    });
+                    setStarred(!starred);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-bold transition-colors ${
+                    starred
+                      ? "bg-cohere-coral text-white border-cohere-coral"
+                      : "bg-white text-cohere-slate border-cohere-hairline hover:text-cohere-primary"
+                  }`}
+                >
+                  <Star size={10} fill={starred ? "currentColor" : "none"} />
+                  <span>{starred ? "Starred" : "Star"}</span>
+                </button>
+                <Link
+                  href={`/player/${playerSlug}`}
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cohere-primary text-white text-[10px] font-mono font-bold hover:opacity-90"
+                >
+                  <span>Full Profile</span>
+                  <ExternalLink size={10} />
+                </Link>
               </div>
             </div>
           </div>
@@ -197,7 +238,15 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
               {scoutData.top_twins.map((twin, i) => (
                 <div
                   key={twin.name}
-                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline hover:border-cohere-coral transition-colors"
+                  onClick={() => {
+                    if (onCompareWith) {
+                      onCompareWith(twin.name);
+                      onClose();
+                    }
+                  }}
+                  className={`flex items-center gap-3 px-3.5 py-2.5 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline hover:border-cohere-coral transition-colors ${
+                    onCompareWith ? "cursor-pointer" : ""
+                  }`}
                 >
                   <span className="text-xs font-mono font-bold text-cohere-coral w-5">
                     #{i + 1}

@@ -14,13 +14,27 @@ import uuid
 
 import requests
 
+from backend.services.database import (
+    db_list_dispatches,
+    db_list_subscriptions,
+    db_log_dispatch,
+    db_mark_foul_dedup,
+    db_save_subscription,
+)
+
 logger = logging.getLogger("premier_league_alerts")
 
-# In-memory storage for active alert subscriptions
+# In-memory mirrors kept synchronized with SQLite for instant synchronous access
 ACTIVE_FOUL_SUBSCRIPTIONS: List[Dict[str, Any]] = []
-
-# Notification log
 ALERT_DISPATCH_LOG: List[Dict[str, Any]] = []
+
+
+def _record_dispatch(record: Dict[str, Any]) -> None:
+    ALERT_DISPATCH_LOG.append(record)
+    try:
+        db_log_dispatch(record)
+    except Exception as exc:
+        logger.debug("SQLite dispatch log skipped: %s", exc)
 
 
 def send_telegram_alert(
@@ -56,7 +70,7 @@ def send_telegram_alert(
             "timestamp": timestamp,
             "provider_response": "Simulated telegram delivery (no token configured).",
         }
-        ALERT_DISPATCH_LOG.append(record)
+        _record_dispatch(record)
         return record
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
@@ -79,7 +93,7 @@ def send_telegram_alert(
             "timestamp": timestamp,
             "provider_response": resp_json,
         }
-        ALERT_DISPATCH_LOG.append(record)
+        _record_dispatch(record)
         return record
     except Exception as exc:
         logger.error("Failed to dispatch Telegram alert to %s: %s", chat_id, exc)
@@ -92,7 +106,7 @@ def send_telegram_alert(
             "timestamp": timestamp,
             "provider_response": str(exc),
         }
-        ALERT_DISPATCH_LOG.append(record)
+        _record_dispatch(record)
         return record
 
 
@@ -177,6 +191,10 @@ def register_foul_subscription(
         "active": True,
     }
     ACTIVE_FOUL_SUBSCRIPTIONS.append(subscription)
+    try:
+        db_save_subscription(subscription)
+    except Exception as exc:
+        logger.debug("SQLite save subscription skipped: %s", exc)
     logger.info("Registered foul subscription: %s", subscription)
     return subscription
 
@@ -188,11 +206,13 @@ def evaluate_foul_incident(
     minute: int,
     match_str: str,
     referee_name: str = "Anthony Taylor",
+    dedup_prefix: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Evaluates live fouls against all active subscriptions and fires triggers."""
+    """Evaluates live fouls against all persisted active subscriptions and fires triggers."""
     dispatched = []
+    subs = get_all_subscriptions()
 
-    for sub in ACTIVE_FOUL_SUBSCRIPTIONS:
+    for sub in subs:
         if not sub.get("active", True):
             continue
 
@@ -205,6 +225,11 @@ def evaluate_foul_incident(
 
         # Check threshold breach
         if fouls >= threshold:
+            if dedup_prefix:
+                dedup_key = f"{dedup_prefix}::{sub['subscription_id']}::{player_name.lower()}::{fouls}"
+                if not db_mark_foul_dedup(dedup_key):
+                    continue
+
             msg = (
                 f"🚨 *PREMIER LEAGUE IN-PLAY FOUL ALERT* 🚨\n\n"
                 f"⚽ *Match*: {match_str}\n"
@@ -212,7 +237,7 @@ def evaluate_foul_incident(
                 f"⚠️ *Fouls Committed*: *{fouls}* (Threshold: {threshold})\n"
                 f"⏱️ *Match Minute*: {minute}'\n"
                 f"⚖️ *Referee*: {referee_name}\n\n"
-                f"📊 _Simulated via Premier League Analytics Platform_"
+                f"📊 _Live Alert via PlayerStats Enterprise_"
             )
 
             res = send_telegram_alert(sub["chat_id"], msg)
@@ -229,10 +254,21 @@ def evaluate_foul_incident(
 
 
 def get_all_subscriptions() -> List[Dict[str, Any]]:
-    """Returns active alert subscriptions."""
-    return ACTIVE_FOUL_SUBSCRIPTIONS
+    """Returns active alert subscriptions backed by SQLite + in-memory cache."""
+    try:
+        db_subs = db_list_subscriptions()
+        seen = {s["subscription_id"] for s in db_subs}
+        for s in ACTIVE_FOUL_SUBSCRIPTIONS:
+            if s["subscription_id"] not in seen:
+                db_subs.append(s)
+        return db_subs
+    except Exception:
+        return ACTIVE_FOUL_SUBSCRIPTIONS
 
 
 def get_dispatch_history(limit: int = 50) -> List[Dict[str, Any]]:
-    """Returns recently dispatched alerts."""
-    return ALERT_DISPATCH_LOG[-limit:]
+    """Returns recently dispatched alerts persisted in SQLite."""
+    try:
+        return db_list_dispatches(limit=limit)
+    except Exception:
+        return ALERT_DISPATCH_LOG[-limit:]

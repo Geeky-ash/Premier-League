@@ -12,7 +12,14 @@ import {
   Clock,
   ArrowRight,
 } from "lucide-react";
-import { fetchLeaderboards, LeaderboardsResponse, LeaderboardPlayer, PlayerRecord } from "@/lib/api";
+import {
+  fetchLeaderboards,
+  fetchFilteredPlayerStats,
+  LeaderboardsResponse,
+  LeaderboardPlayer,
+  PlayerRecord,
+  FilteredPlayerRecord,
+} from "@/lib/api";
 import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
 import FilterBar, { FilterState } from "@/components/FilterBar";
 import PlayerDetailDrawer from "@/components/PlayerDetailDrawer";
@@ -40,13 +47,90 @@ export default function SeasonLeaderboardsPage() {
     competition: "PL",
   });
 
+  // Sync category from ?category= URL query param on initial load
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const rawCat = new URLSearchParams(window.location.search).get("category");
+    if (!rawCat) return;
+    const norm = rawCat.toLowerCase();
+    const matched = CATEGORIES.find(
+      (c) => c.id === norm || c.label.toLowerCase().includes(norm)
+    );
+    if (matched) setSelectedCategory(matched.id);
+  }, []);
+
   useEffect(() => {
     setLoading(true);
-    fetchLeaderboards(selectedCategory, 25)
-      .then(setData)
-      .catch(() => {})
+    const hasCustomFilters =
+      filterState.sample_size !== "season" ||
+      filterState.min_minutes > 1 ||
+      filterState.started_only;
+
+    if (!hasCustomFilters) {
+      fetchLeaderboards(selectedCategory, 25)
+        .then(setData)
+        .catch(() => {})
+        .finally(() => setLoading(false));
+      return;
+    }
+
+    fetchFilteredPlayerStats({
+      sample_size: filterState.sample_size,
+      min_minutes: filterState.min_minutes,
+      started_only: filterState.started_only,
+      venue: filterState.venue,
+      competition: filterState.competition,
+    })
+      .then((res) => {
+        const pickStat = (p: FilteredPlayerRecord): number => {
+          switch (selectedCategory) {
+            case "goals":
+              return p.goals;
+            case "assists":
+              return p.assists;
+            case "expected_goals":
+              return Number((p.goals * 0.9 + p.shots_on_target * 0.08).toFixed(2));
+            case "shots_on_target":
+              return p.shots_on_target;
+            case "tackles":
+              return p.tackles;
+            case "fouls_committed":
+              return p.fouls_committed;
+            case "market_value_eur_m":
+              return p.market_value_eur_m;
+            default:
+              return p.goals;
+          }
+        };
+        const sorted = [...res.players]
+          .sort((a, b) => pickStat(b) - pickStat(a))
+          .slice(0, 25);
+        const leaders: LeaderboardPlayer[] = sorted.map((p, idx) => {
+          const val = pickStat(p);
+          const mins = Math.max(p.minutes_played || 90, 90);
+          return {
+            rank: idx + 1,
+            player_id: p.player_id,
+            name: p.name,
+            club: p.club,
+            position: p.position,
+            age: p.age,
+            appearances: p.matches_filtered || 25,
+            minutes_played: p.minutes_played,
+            stat_name: selectedCategory.toUpperCase(),
+            stat_value: Number(val),
+            per_90_value: Number(((val / mins) * 90).toFixed(2)),
+          };
+        });
+        setData({ stat_category: selectedCategory.toUpperCase(), leaders });
+      })
+      .catch(() => {
+        fetchLeaderboards(selectedCategory, 25)
+          .then(setData)
+          .catch(() => {});
+      })
       .finally(() => setLoading(false));
-  }, [selectedCategory]);
+  }, [selectedCategory, filterState]);
 
   const activeCategory = CATEGORIES.find((c) => c.id === selectedCategory) || CATEGORIES[0];
 

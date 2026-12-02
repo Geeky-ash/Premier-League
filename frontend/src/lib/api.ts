@@ -379,17 +379,38 @@ export async function fetchLeaderboards(category: string = "goals", limit: numbe
   return res.json();
 }
 
+export interface AlertsStatusResponse {
+  telegram_configured: boolean;
+  football_data_configured: boolean;
+  active_subscriptions: number;
+  recent_dispatches: number;
+}
+
+export async function fetchAlertsStatus(): Promise<AlertsStatusResponse> {
+  const res = await fetch(`${API_BASE}/alerts/status`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch alerts status");
+  return res.json();
+}
+
 export async function fetchInPlayMatches(): Promise<any[]> {
   const res = await fetch(`${API_BASE}/inplay/matches`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch in-play matches");
   return res.json();
 }
 
-export async function testTelegramAlert(chatId: string, message?: string): Promise<any> {
+export async function testTelegramAlert(
+  chatId: string,
+  message?: string,
+  botToken?: string
+): Promise<any> {
   const res = await fetch(`${API_BASE}/alerts/telegram/test`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, message }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      message,
+      bot_token: botToken || undefined,
+    }),
   });
   if (!res.ok) throw new Error("Failed to send test alert");
   return res.json();
@@ -550,6 +571,15 @@ export interface PlayerProfileStatsResponse {
     age: number;
     photo: string;
   };
+  season_stats?: {
+    starts: number;
+    goals: number;
+    assists: number;
+    shots: number;
+    shots_on_target: number;
+    yellow_cards: number;
+  };
+  source?: string;
   radar: Record<string, number>;
   competitions: string[];
   sample_size: string;
@@ -576,9 +606,13 @@ export interface GlobalSearchResponse {
   query: string;
   players: {
     id: string;
+    espn_id?: string;
     name: string;
     position: string;
     club: string;
+    club_logo?: string;
+    league?: string;
+    jersey?: string;
     country: string;
     photo: string;
   }[];
@@ -589,6 +623,159 @@ export interface GlobalSearchResponse {
     country: string;
     crest: string;
   }[];
+}
+
+export interface LiveScoreboardGoal {
+  player: string;
+  clock: string;
+  side: "home" | "away";
+}
+
+export interface LiveScoreboardMatch {
+  id: string;
+  espn_league: string;
+  league_slug: string;
+  league_name: string;
+  country_tag: string;
+  flag: string;
+  crest: string;
+  date_iso: string;
+  kickoff: string;
+  status_state: "live" | "upcoming" | "completed";
+  status_label: string;
+  match_clock: string;
+  lineups_status: string;
+  home_team: string;
+  away_team: string;
+  home_abbr: string;
+  away_abbr: string;
+  home_logo: string;
+  away_logo: string;
+  home_score: number | null;
+  away_score: number | null;
+  venue: string;
+  goals: LiveScoreboardGoal[];
+  yellow_cards: number;
+  red_cards: number;
+  referee_name: string;
+  referee_yellows: number;
+  referee_reds: number;
+}
+
+export interface LiveScoreboardResponse {
+  selected_date: string;
+  source: string;
+  synced_at?: string;
+  total_matches: number;
+  live_count: number;
+  completed_count: number;
+  upcoming_count: number;
+  competitions: {
+    league_name: string;
+    league_slug: string;
+    country_tag: string;
+    flag: string;
+    crest: string;
+    matches: LiveScoreboardMatch[];
+  }[];
+  matches: LiveScoreboardMatch[];
+}
+
+export interface LiveMatchDetailResponse {
+  id: string;
+  league: string;
+  season: string;
+  date_iso: string;
+  status_state: "live" | "upcoming" | "completed";
+  status_detail: string;
+  venue: string;
+  attendance?: number;
+  referee: string;
+  home: {
+    id: string;
+    name: string;
+    abbr: string;
+    logo: string;
+    score?: string | null;
+  };
+  away: {
+    id: string;
+    name: string;
+    abbr: string;
+    logo: string;
+    score?: string | null;
+  };
+  team_stats: {
+    key: string;
+    label: string;
+    home: string;
+    away: string;
+  }[];
+  timeline: {
+    clock: string;
+    type: string;
+    text: string;
+    player: string;
+    secondary_player?: string;
+    side: "home" | "away";
+    scoring_play: boolean;
+    card?: "yellow" | "red" | null;
+  }[];
+  rosters: {
+    home: {
+      id: string;
+      name: string;
+      jersey: string;
+      position: string;
+      starter: boolean;
+      goals: string;
+      assists: string;
+      shots: string;
+      sot: string;
+      fouls: string;
+      yellow: string;
+      red: string;
+    }[];
+    away: {
+      id: string;
+      name: string;
+      jersey: string;
+      position: string;
+      starter: boolean;
+      goals: string;
+      assists: string;
+      shots: string;
+      sot: string;
+      fouls: string;
+      yellow: string;
+      red: string;
+    }[];
+  };
+}
+
+export async function fetchLiveScoreboard(
+  date?: string,
+  league?: string
+): Promise<LiveScoreboardResponse> {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  if (league && league !== "all") params.set("league", league);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${API_BASE}/live/scoreboard${qs}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch live scoreboard");
+  return res.json();
+}
+
+export async function fetchLiveMatchDetail(
+  eventId: string,
+  league: string = "all"
+): Promise<LiveMatchDetailResponse> {
+  const res = await fetch(
+    `${API_BASE}/live/match/${encodeURIComponent(eventId)}?league=${encodeURIComponent(league)}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error("Failed to fetch match scorecard detail");
+  return res.json();
 }
 
 export async function fetchGlobalLeagues(): Promise<GlobalLeaguesResponse> {
@@ -649,5 +836,86 @@ export async function fetchLiveNews(): Promise<LiveNewsItem[]> {
   const res = await fetch(`${API_BASE}/news/live`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch live news");
   return res.json();
+}
+
+export interface LiveClubFormEntry {
+  club: string;
+  rank: number | null;
+  mp: number;
+  w: number;
+  d: number;
+  l: number;
+  pts: number;
+  ppg: number;
+  last5_points: number;
+}
+
+export interface LiveClubFormResponse {
+  home: LiveClubFormEntry | null;
+  away: LiveClubFormEntry | null;
+  source: string;
+}
+
+export async function fetchLiveClubForm(
+  home: string,
+  away: string
+): Promise<LiveClubFormResponse> {
+  const res = await fetch(
+    `${API_BASE}/live/club-form?home=${encodeURIComponent(home)}&away=${encodeURIComponent(away)}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error("Failed to fetch live club form");
+  return res.json();
+}
+
+export interface AlertsLogsResponse {
+  subscriptions: {
+    subscription_id: string;
+    chat_id: string;
+    email?: string | null;
+    foul_threshold: number;
+    player_name: string;
+    created_at: string;
+  }[];
+  dispatches: {
+    alert_id: string;
+    channel: string;
+    status: string;
+    chat_id?: string | null;
+    recipient?: string | null;
+    message: string;
+    timestamp: string;
+  }[];
+}
+
+export async function fetchAlertsLogs(limit: number = 20): Promise<AlertsLogsResponse> {
+  const res = await fetch(`${API_BASE}/alerts/logs?limit=${limit}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch alerts logs");
+  return res.json();
+}
+
+export async function syncAuthSession(session: {
+  email: string;
+  name: string;
+  provider: string;
+}): Promise<any> {
+  const res = await fetch(`${API_BASE}/auth/session`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(session),
+  });
+  return res.ok ? res.json() : null;
+}
+
+export async function syncFavoriteToggle(
+  userEmail: string,
+  item: { id: string; name: string; type: string; subtitle: string; href: string }
+): Promise<any> {
+  const res = await fetch(`${API_BASE}/favorites/toggle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_email: userEmail || "guest", ...item }),
+  });
+  return res.ok ? res.json() : null;
 }
 

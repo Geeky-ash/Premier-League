@@ -584,54 +584,63 @@ export default function LeagueOverviewPage() {
                 <span>Top Ranked ({selectedCategory})</span>
                 <span>Stat</span>
               </div>
-              {activeLeaders.map((leader, i) => (
-                <div
-                  key={i}
-                  className="py-2 px-2 hover:bg-cohere-soft-stone/30 transition-colors rounded-sm flex items-center justify-between gap-2"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="font-mono text-xs font-bold text-cohere-muted w-4 shrink-0">
-                      {i + 1}.
-                    </span>
-                    <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 border border-cohere-hairline bg-cohere-soft-stone flex items-center justify-center">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={getPlayerHeadshot(leader.player)}
-                        alt={leader.player}
-                        className="w-full h-full object-cover object-top"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          e.currentTarget.src = "/fallback-player-avatar.svg";
-                        }}
-                      />
-                      <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-white p-0.5 border border-cohere-hairline flex items-center justify-center">
+              {activeLeaders.map((leader, i) => {
+                const playerSlug = leader.player
+                  .toLowerCase()
+                  .normalize("NFD")
+                  .replace(/[\u0300-\u036f]/g, "")
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .replace(/^-|-$/g, "");
+                return (
+                  <Link
+                    key={i}
+                    href={`/player/${playerSlug}`}
+                    className="py-2 px-2 hover:bg-cohere-soft-stone/50 transition-colors rounded-sm flex items-center justify-between gap-2 group"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-xs font-bold text-cohere-muted w-4 shrink-0">
+                        {i + 1}.
+                      </span>
+                      <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 border border-cohere-hairline bg-cohere-soft-stone flex items-center justify-center">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={getGlobalClubCrest(leader.club)}
-                          alt={leader.club}
-                          className="w-full h-full object-contain"
+                          src={getPlayerHeadshot(leader.player)}
+                          alt={leader.player}
+                          className="w-full h-full object-cover object-top"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
                           onError={(e) => {
-                            e.currentTarget.style.display = "none";
+                            e.currentTarget.src = "/fallback-player-avatar.svg";
                           }}
                         />
+                        <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-white p-0.5 border border-cohere-hairline flex items-center justify-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={getGlobalClubCrest(leader.club)}
+                            alt={leader.club}
+                            className="w-full h-full object-contain"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-cohere-primary group-hover:text-cohere-coral transition-colors truncate">
+                          {leader.player}
+                        </div>
+                        <div className="text-[10px] text-cohere-muted truncate">
+                          {leader.club}
+                        </div>
                       </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-cohere-primary truncate">
-                        {leader.player}
-                      </div>
-                      <div className="text-[10px] text-cohere-muted truncate">
-                        {leader.club}
-                      </div>
-                    </div>
-                  </div>
 
-                  <span className="font-mono font-bold text-xs text-cohere-coral px-2 py-0.5 rounded bg-cohere-soft-stone border border-cohere-hairline shrink-0">
-                    {leader.val}
-                  </span>
-                </div>
-              ))}
+                    <span className="font-mono font-bold text-xs text-cohere-coral px-2 py-0.5 rounded bg-cohere-soft-stone border border-cohere-hairline shrink-0">
+                      {leader.val}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -273,7 +273,15 @@ LEAGUE_MATCHUPS = {
 
 
 def get_global_fixtures_by_date(date_str: str) -> Dict[str, Any]:
-    """Returns date-selected fixtures dynamically grouped across 10 competitions."""
+    """Returns real-time ESPN matches (live, upcoming, completed) grouped by competition, with offline fallback."""
+    try:
+        from backend.services.live_scoreboard import fetch_live_scoreboard_by_date
+        live_payload = fetch_live_scoreboard_by_date(date_str)
+        if live_payload and live_payload.get("competitions"):
+            return live_payload
+    except Exception as exc:
+        logger.warning("Live scoreboard lookup failed for %s (%s); using offline schedule fallback", date_str, exc)
+
     h = int(hashlib.md5(date_str.encode("utf-8")).hexdigest()[:6], 16)
 
     competitions = []
@@ -304,6 +312,10 @@ def get_global_fixtures_by_date(date_str: str) -> Dict[str, Any]:
                 "referee_yellows": ref_y,
                 "referee_reds": ref_r,
                 "h2h_ready": True,
+                "status_state": "upcoming",
+                "status_label": kickoff,
+                "league_name": league["name"],
+                "league_slug": slug,
             })
 
         competitions.append({
@@ -319,6 +331,10 @@ def get_global_fixtures_by_date(date_str: str) -> Dict[str, Any]:
         "selected_date": date_str,
         "total_matches": total_matches,
         "competitions": competitions,
+        "source": "fallback",
+        "live_count": 0,
+        "completed_count": 0,
+        "upcoming_count": total_matches,
     }
 
 
@@ -6744,58 +6760,75 @@ def get_league_overview(slug: str) -> Dict[str, Any]:
             "quick_categories": ["Goals", "Assists", "xG", "Key Passes", "Shots on Target", "Tackles", "Yellow Cards"],
         }
 
-    # Authentic API ingestion if FOOTBALL_DATA_API_KEY is available
+    # Authentic API ingestion: football-data.org key if present, else live zero-key ESPN standings
     comp_code = COMPETITION_CODE_MAP.get(clean_slug)
     standings = None
     if comp_code:
         standings = fetch_football_data_standings(comp_code)
 
     if not standings:
+        try:
+            from backend.services.live_scoreboard import fetch_espn_standings
+            standings = fetch_espn_standings(clean_slug)
+        except Exception as exc:
+            logger.debug("ESPN standings fallback for %s: %s", clean_slug, exc)
+
+    if not standings:
         standings = LEAGUE_STANDINGS.get(clean_slug)
         if not standings:
             standings = LEAGUE_STANDINGS.get("champions-league" if "champion" in clean_slug else "premier-league")
 
-    # Matchday fixtures grouped by date (6–8 fixtures across 2 dates)
-    league_matchups = LEAGUE_MATCHUPS.get(clean_slug, LEAGUE_MATCHUPS.get("premier-league", []))
-    fixtures_groups = [
-        {
-            "date_heading": "MATCHDAY 5 • TUESDAY 5TH NOV" if "champion" in clean_slug else "FRIDAY 6TH NOV",
-            "matches": [
-                {
-                    "home_team": league_matchups[i][0],
-                    "away_team": league_matchups[i][1],
-                    "referee": league_matchups[i][2],
-                    "yellow_avg": league_matchups[i][3],
-                    "red_avg": league_matchups[i][4],
-                    "time": league_matchups[i][5],
-                }
-                for i in range(min(4, len(league_matchups)))
-            ],
-        },
-        {
-            "date_heading": "MATCHDAY 5 • WEDNESDAY 6TH NOV" if "champion" in clean_slug else "SATURDAY 7TH NOV",
-            "matches": [
-                {
-                    "home_team": league_matchups[i][0],
-                    "away_team": league_matchups[i][1],
-                    "referee": league_matchups[i][2],
-                    "yellow_avg": league_matchups[i][3],
-                    "red_avg": league_matchups[i][4],
-                    "time": league_matchups[i][5],
-                }
-                for i in range(4, min(8, len(league_matchups)))
-            ] if len(league_matchups) > 4 else [
-                {
-                    "home_team": league_matchups[0][0],
-                    "away_team": league_matchups[1][1],
-                    "referee": "M. Oliver",
-                    "yellow_avg": 3.85,
-                    "red_avg": 0.11,
-                    "time": "20:00",
-                }
-            ],
-        },
-    ]
+    # Real-time matchday fixtures across yesterday / today / tomorrow via ESPN, with static fallback
+    fixtures_groups: List[Dict[str, Any]] = []
+    try:
+        from datetime import datetime, timedelta, timezone
+        from backend.services.live_scoreboard import fetch_live_scoreboard_by_date
+
+        now_utc = datetime.now(timezone.utc).date()
+        for label, offset in [("TODAY'S SLATE", 0), ("TOMORROW", 1), ("RECENT RESULTS", -1)]:
+            d_str = (now_utc + timedelta(days=offset)).strftime("%Y-%m-%d")
+            sb = fetch_live_scoreboard_by_date(d_str, league_filter=clean_slug)
+            ev_list = sb.get("matches") or []
+            if ev_list:
+                fixtures_groups.append({
+                    "date_heading": f"{label} • {d_str}",
+                    "matches": [
+                        {
+                            "home_team": m["home_team"],
+                            "away_team": m["away_team"],
+                            "referee": m.get("referee_name", "Official Assignment"),
+                            "yellow_avg": m.get("referee_yellows", 4.1),
+                            "red_avg": m.get("referee_reds", 0.14),
+                            "time": (
+                                f"{m['home_score']} - {m['away_score']} ({m['status_label']})"
+                                if m.get("status_state") in ("live", "completed") and m.get("home_score") is not None
+                                else m.get("status_label") or m.get("kickoff", "TBA")
+                            ),
+                        }
+                        for m in ev_list[:8]
+                    ],
+                })
+    except Exception as exc:
+        logger.debug("Live fixtures_groups fallback for %s: %s", clean_slug, exc)
+
+    if not fixtures_groups:
+        league_matchups = LEAGUE_MATCHUPS.get(clean_slug, LEAGUE_MATCHUPS.get("premier-league", []))
+        fixtures_groups = [
+            {
+                "date_heading": "MATCHDAY FIXTURES",
+                "matches": [
+                    {
+                        "home_team": league_matchups[i][0],
+                        "away_team": league_matchups[i][1],
+                        "referee": league_matchups[i][2],
+                        "yellow_avg": league_matchups[i][3],
+                        "red_avg": league_matchups[i][4],
+                        "time": league_matchups[i][5],
+                    }
+                    for i in range(min(6, len(league_matchups)))
+                ],
+            },
+        ]
 
     # Stat categories resolution (strict league isolation)
     stat_categories = LEAGUE_STAT_CATEGORIES.get(clean_slug)
@@ -6812,24 +6845,39 @@ def get_league_overview(slug: str) -> Dict[str, Any]:
 
 
 def get_team_analytics(slug: str, venue: str = "all", history: str = "last_30") -> Dict[str, Any]:
-    """Returns analytics, timeline match logs, and against stats for a team."""
+    """Returns real-time ESPN team schedule, results, next fixture & boxscores, with offline fallback."""
+    try:
+        from backend.services.live_scoreboard import fetch_espn_team_analytics
+        live_team = fetch_espn_team_analytics(slug=slug, venue=venue, history=history)
+        if live_team and live_team.get("match_history"):
+            return live_team
+    except Exception as exc:
+        logger.debug("Live ESPN team analytics fallback for %s: %s", slug, exc)
+
     team_name = slug.replace("-", " ").title()
     if slug == "derby-county":
         team_name = "Derby County"
 
-    match_history = [
-        {"date": "03 Nov", "opponent": "Espanyol", "comp": "La Liga", "venue": "H", "result": "W", "score": "3-0", "min": 86, "rating": 8.6, "goals": 1, "assists": 1, "shots": 4, "sot": 2, "tackles": 2, "fouls_won": 4},
-        {"date": "31 Oct", "opponent": "Real Madrid", "comp": "La Liga", "venue": "A", "result": "W", "score": "4-0", "min": 90, "rating": 9.2, "goals": 2, "assists": 1, "shots": 5, "sot": 3, "tackles": 1, "fouls_won": 3},
-        {"date": "26 Oct", "opponent": "Bayern Munich", "comp": "Champions League", "venue": "H", "result": "W", "score": "4-1", "min": 90, "rating": 8.9, "goals": 1, "assists": 2, "shots": 3, "sot": 2, "tackles": 2, "fouls_won": 4},
-        {"date": "20 Oct", "opponent": "Sevilla", "comp": "La Liga", "venue": "H", "result": "W", "score": "5-1", "min": 82, "rating": 8.8, "goals": 1, "assists": 1, "shots": 4, "sot": 2, "tackles": 2, "fouls_won": 4},
-        {"date": "17 Oct", "opponent": "Alavés", "comp": "La Liga", "venue": "A", "result": "W", "score": "3-0", "min": 78, "rating": 8.5, "goals": 0, "assists": 1, "shots": 2, "sot": 1, "tackles": 1, "fouls_won": 2},
-        {"date": "12 Oct", "opponent": "Young Boys", "comp": "Champions League", "venue": "H", "result": "W", "score": "5-0", "min": 90, "rating": 8.7, "goals": 1, "assists": 0, "shots": 4, "sot": 2, "tackles": 2, "fouls_won": 3},
-        {"date": "10 Oct", "opponent": "Getafe", "comp": "La Liga", "venue": "H", "result": "W", "score": "1-0", "min": 90, "rating": 7.9, "goals": 0, "assists": 0, "shots": 3, "sot": 1, "tackles": 1, "fouls_won": 2},
-        {"date": "06 Oct", "opponent": "Villarreal", "comp": "La Liga", "venue": "A", "result": "W", "score": "5-1", "min": 90, "rating": 9.0, "goals": 2, "assists": 1, "shots": 5, "sot": 3, "tackles": 1, "fouls_won": 4},
-        {"date": "03 Oct", "opponent": "Monaco", "comp": "Champions League", "venue": "A", "result": "L", "score": "1-2", "min": 85, "rating": 7.4, "goals": 1, "assists": 0, "shots": 3, "sot": 2, "tackles": 1, "fouls_won": 3},
-        {"date": "28 Sep", "opponent": "Girona", "comp": "La Liga", "venue": "A", "result": "W", "score": "4-1", "min": 90, "rating": 8.9, "goals": 1, "assists": 1, "shots": 4, "sot": 2, "tackles": 2, "fouls_won": 3},
-        {"date": "20 Sep", "opponent": "Valladolid", "comp": "La Liga", "venue": "H", "result": "W", "score": "7-0", "min": 90, "rating": 9.5, "goals": 2, "assists": 3, "shots": 6, "sot": 4, "tackles": 1, "fouls_won": 5},
+    fallback_history = [
+        {"date": "03 Nov", "opponent": "Espanyol", "comp": "Premier League", "venue": "H", "result": "W", "score": "3-0", "possession": 58, "shots": 16, "sot": 7, "fouls": 9, "cards": 1},
+        {"date": "31 Oct", "opponent": "Real Madrid", "comp": "Champions League", "venue": "A", "result": "W", "score": "4-0", "possession": 54, "shots": 14, "sot": 6, "fouls": 11, "cards": 2},
+        {"date": "26 Oct", "opponent": "Bayern Munich", "comp": "Champions League", "venue": "H", "result": "W", "score": "4-1", "possession": 51, "shots": 13, "sot": 5, "fouls": 12, "cards": 2},
+        {"date": "20 Oct", "opponent": "Sevilla", "comp": "Premier League", "venue": "H", "result": "W", "score": "5-1", "possession": 62, "shots": 19, "sot": 8, "fouls": 8, "cards": 1},
+        {"date": "17 Oct", "opponent": "Alavés", "comp": "Premier League", "venue": "A", "result": "W", "score": "3-0", "possession": 60, "shots": 15, "sot": 6, "fouls": 10, "cards": 2},
+        {"date": "12 Oct", "opponent": "Young Boys", "comp": "Champions League", "venue": "H", "result": "W", "score": "5-0", "possession": 67, "shots": 21, "sot": 9, "fouls": 7, "cards": 0},
+        {"date": "10 Oct", "opponent": "Getafe", "comp": "FA Cup", "venue": "H", "result": "W", "score": "1-0", "possession": 64, "shots": 12, "sot": 4, "fouls": 13, "cards": 3},
+        {"date": "06 Oct", "opponent": "Villarreal", "comp": "Premier League", "venue": "A", "result": "W", "score": "5-1", "possession": 55, "shots": 17, "sot": 7, "fouls": 11, "cards": 2},
+        {"date": "03 Oct", "opponent": "Monaco", "comp": "Champions League", "venue": "A", "result": "L", "score": "1-2", "possession": 48, "shots": 10, "sot": 3, "fouls": 14, "cards": 3},
+        {"date": "28 Sep", "opponent": "Girona", "comp": "Premier League", "venue": "A", "result": "W", "score": "4-1", "possession": 56, "shots": 15, "sot": 6, "fouls": 9, "cards": 1},
+        {"date": "20 Sep", "opponent": "Valladolid", "comp": "FA Cup", "venue": "H", "result": "W", "score": "7-0", "possession": 69, "shots": 24, "sot": 11, "fouls": 6, "cards": 0},
     ]
+
+    if venue == "home":
+        fallback_history = [m for m in fallback_history if m["venue"] == "H"]
+    elif venue == "away":
+        fallback_history = [m for m in fallback_history if m["venue"] == "A"]
+    limit_map = {"last_5": 5, "last_10": 10, "last_30": 30, "full": 50}
+    match_history = fallback_history[:limit_map.get(history, 30)]
 
     return {
         "team": {
@@ -6867,9 +6915,25 @@ def get_team_analytics(slug: str, venue: str = "all", history: str = "last_30") 
 
 
 def get_player_profile_stats(player_id: str, started_only: bool = False, history: str = "last_75") -> Dict[str, Any]:
-    """Returns player stats, 10-axis radar percentiles, and match timeline logs."""
-    clean_id = player_id.lower().replace("-", " ")
+    """Returns real-time ESPN athlete stats/gameLog or curated/CSV player profile + 10-axis radar."""
+    raw_id = (player_id or "").strip()
+    clean_id = raw_id.lower().replace("-", " ")
 
+    # 1. Direct ESPN athlete ID prefix (e.g. espn-362150-lamine-yamal)
+    if raw_id.lower().startswith("espn-"):
+        parts = raw_id.split("-")
+        if len(parts) >= 2 and parts[1].isdigit():
+            try:
+                from backend.services.live_scoreboard import fetch_espn_athlete_profile
+                live_prof = fetch_espn_athlete_profile(parts[1])
+                if live_prof:
+                    live_prof["started_only"] = started_only
+                    live_prof["sample_size"] = history
+                    return live_prof
+            except Exception as exc:
+                logger.debug("Direct ESPN athlete lookup failed for %s: %s", raw_id, exc)
+
+    # 2. Check curated offline profiles + CSV fallback, OR resolve dynamically via ESPN search
     profiles = {
         "lamine-yamal": {
             "name": "Lamine Yamal", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "flag": "🇪🇸", "age": 19,
@@ -6922,6 +6986,22 @@ def get_player_profile_stats(player_id: str, started_only: bool = False, history
             "radar": {"Goals": 93, "Assists": 94, "Shots": 90, "Shots on Target": 89, "Tackles": 65, "Duels Won": 75, "Fouls": 52, "Fouls Won": 86, "Key Passes": 94, "Dribbles": 90},
         },
     }
+
+    # Try live ESPN profile first for ANY player slug not offline-forced, so real stats & gameLog load
+    try:
+        from backend.services.live_scoreboard import search_espn_players_and_teams, fetch_espn_athlete_profile
+        search_q = PLAYER_ALIASES.get(clean_id, clean_id).replace("-", " ")
+        espn_hits = search_espn_players_and_teams(search_q, limit=1).get("players") or []
+        if espn_hits and espn_hits[0].get("espn_id"):
+            live_prof = fetch_espn_athlete_profile(espn_hits[0]["espn_id"])
+            if live_prof and live_prof.get("match_history"):
+                live_prof["started_only"] = started_only
+                live_prof["sample_size"] = history
+                if raw_id.lower() in profiles and not live_prof["player"].get("flag"):
+                    live_prof["player"]["flag"] = profiles[raw_id.lower()]["flag"]
+                return live_prof
+    except Exception as exc:
+        logger.debug("Live ESPN resolution skipped for %s: %s", raw_id, exc)
 
     matched_key = None
     for k in profiles:
@@ -7023,11 +7103,54 @@ PLAYER_ALIASES = {
 }
 
 
-def search_global_entities(query: str) -> Dict[str, Any]:
-    """Provides structured autocomplete across world clubs and players."""
-    q = query.strip().lower()
+def _load_csv_players_catalog() -> List[Dict[str, Any]]:
+    """Loads all 80 processed Premier League dataset players for search indexing."""
+    from pathlib import Path
+    import pandas as pd
+    csv_path = Path(__file__).resolve().parent.parent.parent / "data" / "processed" / "cleaned_players.csv"
+    if not csv_path.exists():
+        return []
+    try:
+        df = pd.read_csv(csv_path)
+        items = []
+        for _, r in df.iterrows():
+            name = str(r.get("name") or "")
+            if not name:
+                continue
+            slug = name.lower().replace(" ", "-")
+            items.append({
+                "id": slug,
+                "name": name,
+                "position": str(r.get("position") or "Player"),
+                "club": str(r.get("club") or "Premier League"),
+                "league": "Premier League",
+                "country": "England",
+                "photo": "",
+            })
+        return items
+    except Exception:
+        return []
 
-    all_players = [
+
+def search_global_entities(query: str) -> Dict[str, Any]:
+    """Searches ALL football players & clubs worldwide (live ESPN directory + full CSV dataset + curated aliases)."""
+    q = query.strip().lower()
+    if not q:
+        return {"query": query, "players": [], "teams": []}
+
+    # 1. Live ESPN Global Search (returns any active player / club across all leagues)
+    espn_players: List[Dict[str, Any]] = []
+    espn_teams: List[Dict[str, Any]] = []
+    try:
+        from backend.services.live_scoreboard import search_espn_players_and_teams
+        espn_res = search_espn_players_and_teams(query, limit=20)
+        espn_players = espn_res.get("players") or []
+        espn_teams = espn_res.get("teams") or []
+    except Exception as exc:
+        logger.debug("ESPN live search fallback for '%s': %s", query, exc)
+
+    # 2. Local curated + CSV full dataset players (ensures deterministic coverage + aliases)
+    curated_players = [
         {"id": "kylian-mbappe", "name": "Kylian Mbappé", "position": "Forward", "club": "Real Madrid", "country": "France", "photo": "https://images.fotmob.com/image_resources/playerimages/737066.png"},
         {"id": "jude-bellingham", "name": "Jude Bellingham", "position": "Midfielder", "club": "Real Madrid", "country": "England", "photo": "https://images.fotmob.com/image_resources/playerimages/1077894.png"},
         {"id": "lamine-yamal", "name": "Lamine Yamal", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "photo": "https://images.fotmob.com/image_resources/playerimages/1504106.png"},
@@ -7078,24 +7201,47 @@ def search_global_entities(query: str) -> Dict[str, Any]:
     ]
 
     alias_id = PLAYER_ALIASES.get(q)
+    matched_players: List[Dict[str, Any]] = []
+    seen_names = set()
 
-    matched_players = []
-    seen_ids = set()
-    for p in all_players:
+    # Prefer curated + CSV exact/alias hits first, then enrich/append all live ESPN hits
+    for p in curated_players:
         is_match = (
             q in p["name"].lower()
             or q in p["club"].lower()
             or q in p["id"]
             or (alias_id and p["id"] == alias_id)
         )
-        if is_match and p["id"] not in seen_ids:
-            matched_players.append(p)
-            seen_ids.add(p["id"])
+        if is_match and p["name"].lower() not in seen_names:
+            # Attach live ESPN ID if returned in espn_players so clicking loads real ESPN gameLog
+            espn_pair = next((ep for ep in espn_players if ep["name"].lower() == p["name"].lower()), None)
+            entry = dict(p)
+            if espn_pair:
+                entry["id"] = espn_pair["id"]
+                entry["league"] = espn_pair.get("league", "World Football")
+            matched_players.append(entry)
+            seen_names.add(p["name"].lower())
 
-    matched_teams = [t for t in all_teams if q in t["name"].lower() or q in t["league"].lower()]
+    for ep in espn_players:
+        norm_name = ep["name"].lower()
+        if norm_name not in seen_names:
+            matched_players.append(ep)
+            seen_names.add(norm_name)
+
+    for cp in _load_csv_players_catalog():
+        if (q in cp["name"].lower() or q in cp["club"].lower()) and cp["name"].lower() not in seen_names:
+            matched_players.append(cp)
+            seen_names.add(cp["name"].lower())
+
+    matched_teams: List[Dict[str, Any]] = []
+    seen_team_names = set()
+    for t in espn_teams + [tm for tm in all_teams if q in tm["name"].lower() or q in tm["league"].lower()]:
+        if t["name"].lower() not in seen_team_names:
+            matched_teams.append(t)
+            seen_team_names.add(t["name"].lower())
 
     return {
         "query": query,
-        "players": matched_players[:8],
-        "teams": matched_teams[:6],
+        "players": matched_players[:25],
+        "teams": matched_teams[:10],
     }

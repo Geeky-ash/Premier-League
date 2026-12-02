@@ -2,7 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
-import { predictMatchOutcome, fetchClubs, MatchPredictResponse } from "@/lib/api";
+import {
+  predictMatchOutcome,
+  fetchClubs,
+  fetchLiveClubForm,
+  MatchPredictResponse,
+  LiveClubFormResponse,
+} from "@/lib/api";
 import { getClubCrest } from "@/lib/logos";
 import { motion } from "framer-motion";
 import PitchCanvas from "@/components/PitchCanvas";
@@ -48,6 +54,23 @@ export default function MatchPredictorPage() {
   const [awayForm, setAwayForm] = useState(6);
   const [prediction, setPrediction] = useState<MatchPredictResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [clubFormInfo, setClubFormInfo] = useState<LiveClubFormResponse | null>(null);
+  const [syncingForm, setSyncingForm] = useState(false);
+
+  const syncLiveForm = async (hTeam = homeTeam, aTeam = awayTeam, applySliders = true) => {
+    setSyncingForm(true);
+    try {
+      const formRes = await fetchLiveClubForm(hTeam, aTeam);
+      setClubFormInfo(formRes);
+      if (applySliders) {
+        if (formRes.home) setHomeForm(formRes.home.last5_points);
+        if (formRes.away) setAwayForm(formRes.away.last5_points);
+      }
+    } catch {
+    } finally {
+      setSyncingForm(false);
+    }
+  };
 
   useEffect(() => {
     fetchClubs().then(setClubs).catch(() => {});
@@ -59,6 +82,10 @@ export default function MatchPredictorPage() {
       if (a) setAwayTeam(a);
     }
   }, []);
+
+  useEffect(() => {
+    syncLiveForm(homeTeam, awayTeam, false);
+  }, [homeTeam, awayTeam]);
 
   const triggerPredict = async () => {
     setLoading(true);
@@ -247,16 +274,33 @@ export default function MatchPredictorPage() {
 
         {/* Action Button Strip */}
         <div className="mt-5 pt-4 border-t border-cohere-hairline flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-cohere-slate flex items-center gap-1.5 font-mono">
-            <Sparkles size={14} className="text-cohere-coral" />
-            <span>Adjust levers below to simulate in-game tactical shifts</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-cohere-slate font-mono">
+            <Sparkles size={14} className="text-cohere-coral shrink-0" />
+            <span>
+              {clubFormInfo?.home || clubFormInfo?.away
+                ? `Live Table Form: ${homeTeam} (#${clubFormInfo?.home?.rank ?? "?"} • ${
+                    clubFormInfo?.home?.ppg ?? "-"
+                  } PPG) vs ${awayTeam} (#${clubFormInfo?.away?.rank ?? "?"} • ${
+                    clubFormInfo?.away?.ppg ?? "-"
+                  } PPG)`
+                : "Adjust levers below to simulate in-game tactical shifts"}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={triggerPredict}
-            disabled={loading}
-            className="button-primary"
-          >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => syncLiveForm(homeTeam, awayTeam, true)}
+              disabled={syncingForm}
+              className="button-pill-outline text-xs py-2 px-3.5"
+            >
+              {syncingForm ? "Syncing..." : "Sync Live Table Form"}
+            </button>
+            <button
+              type="button"
+              onClick={triggerPredict}
+              disabled={loading}
+              className="button-primary"
+            >
             {loading ? (
               <>
                 <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -268,7 +312,8 @@ export default function MatchPredictorPage() {
                 <span>Simulate Matchday Outcome</span>
               </>
             )}
-          </button>
+            </button>
+          </div>
         </div>
       </div>
 

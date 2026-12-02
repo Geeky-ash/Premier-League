@@ -62,17 +62,16 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 
 ## 🌟 Key Features & Tactical Modules
 
-### 1. Early Kickoffs & Live Matchday Hub (`/` & `/fixtures`)
-*Replicated 1:1 from Google Stitch Screen 02 ("Worldwide Matchday Hub").*
+### 1. Live Matchday Hub & Fixtures (`/` & `/fixtures`)
+*Real-time worldwide scoreboard hub paired with Google Stitch Screen 02 UI tokens.*
 - **3-Tier Enterprise Header (`Navbar.tsx`)**:
-  - `36px` Microcopy Announcement Bar: Real-time SSE telemetry indicator and direct webhook shortcuts.
-  - `64px` Primary Navigation: Brand identity (`[C] PlayerStats V2.6`), competition dropdown, quick routes, `Ctrl+K` global search, and direct sign-in terminal links.
-  - `40px` Live News Marquee: Continuously animated headline ticker ingesting verified tier-1 RSS feeds.
-- **3-Column Tactical Workspace**:
-  - **Left (`lg:col-span-3`)**: Priority Leagues (`PL`, `LL`, `CL`, `BL`, `SA`, `L1`) with live match indicators and category pills, paired with the dark **Telemetry Syndicate** card streaming live Expected Threat ($\text{xT}$) vectoring at 8,912 packets/sec.
-  - **Center (`lg:col-span-5`)**: Featured Live Match (`Chelsea 2 - 2 Arsenal`, 74' +4' badge, scorers, in-play cards), **XGBoost In-Play Win Probability** 3-way segment bar, **11v11 Tactical Pitch Visualizer** with 22 player nodes & passing vectors, and referee disciplinary profile.
-  - **Right (`lg:col-span-4`)**: Interactive **Goal Frame Shot Map** (post, crossbar, target depth, xG ratings), **In-Play Momentum** wave graph with xT peak markers, and real-time **EPL Standings**.
-- **Enterprise Status Footer (`Footer.tsx`)**: Cohere Engine 2026 latency metrics, FastAPI documentation link, system SLA, and compliance disclosures.
+  - `36px` Microcopy Announcement Bar: SSE telemetry indicator and direct webhook shortcuts.
+  - `64px` Primary Navigation: Brand identity (`[C] PlayerStats V2.6`), competition dropdown, `Props Finder` suite, `Starred Favorites` sync badge, `Ctrl+K` global search across all active players worldwide, and analyst session status (cleanly collapsing at `xl` / `< 1280px`).
+  - `40px` Live News Marquee: Continuously animated headline ticker ingesting tier-1 RSS feeds with article breakdown modals.
+- **Real-Time & Historical Scoreboard (`live_scoreboard.py`)**:
+  - **Dynamic Rolling Date Strip & History Date Picker**: Instant navigation across `YEST`, `TODAY`, `TOMO`, +/-3 days, and any custom historical or future calendar date via `/api/v1/live/scoreboard`.
+  - **Official Scorecard & Lineups Modal (`LiveScorecardModal.tsx`)**: Click any match to inspect chronological goals/cards/subs timelines, head-to-head team boxscore stats (possession, shots, SoT, corners, fouls, cards), and clickable Starting XI & Substitutes via `/api/v1/live/match/{event_id}`.
+  - **Live League Standings & League Filters**: Real-time ESPN competition tables (`PL`, `LL`, `CL`, `BL`, `SA`, `L1`), collapsible **11v11 Tactical Pitch Visualizer**, interactive **Goal Frame Shot Map**, and CSV prop export.
 
 ---
 
@@ -98,7 +97,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 
 #### Match Outcome Forecaster (`/match-predictor`)
 - **Engine**: Calibrated multi-class `XGBoost` classifier predicting Home Win, Draw, or Away Win probabilities.
-- **Features**: Head-to-Head differential vectors, possession dominance, expected goals ($\text{xG}$), home-pitch bias, and 5-match rolling form.
+- **Live Table Form Sync**: One-click **Sync Live Table Form** (`/api/v1/live/club-form`) populates real-time ESPN standings ranks, Points-Per-Game (PPG), and scaled Last-5 form points into prediction inputs.
 - **Visuals**: Embedded **11v11 Pitch Canvas** (`PitchCanvas.tsx`) displaying tactical lineups and passing lanes.
 
 #### Tactical Scouting Studio & Twin Matcher (`/scouting-studio`)
@@ -181,11 +180,14 @@ Constructed around the **Cohere Enterprise Web System** design tokens:
 
 ### 2. Backend Setup (FastAPI Microservice)
 ```bash
+# Optional: configure real external tokens (.env is gitignored)
+cp .env.example .env
+
 # Install Python dependencies
 pip install -r requirements.txt
 
 # Launch FastAPI server on port 8001
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8001
 ```
 *Interactive Swagger documentation available at: `http://127.0.0.1:8001/docs`*
 
@@ -196,10 +198,16 @@ cd frontend
 # Install Node modules
 npm install
 
-# Start local development server on port 3000
-npm run dev -- -p 3000
+# Build & start production server on port 3000
+npm run build && npm run start -- -p 3000
 ```
 *Frontend terminal available at: `http://localhost:3000`*
+
+### 4. Docker Compose (Single-Command Full Stack)
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
 ---
 
@@ -209,19 +217,20 @@ npm run dev -- -p 3000
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **42 / 42 passed (100% pass rate)** across API endpoints, data pipelines, ML inference benchmarks, and CSS tokens.
+- **Results**: **48 / 48 passed (100% pass rate)** covering live/historical scoreboards, SQLite persistence (`/api/v1/auth/session`, `/api/v1/favorites/toggle`, `/api/v1/alerts/logs`), live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
-### 2. Playwright Multi-Route Visual & Bounding-Box Audit
+### 2. Playwright Interactive & Multi-Route Verification
 ```bash
-node frontend/scripts/audit_headers.mjs
+node frontend/scripts/verify_interactions.mjs
 ```
-- **Results**: **32 / 32 tests passed (100% pass rate)** across Desktop (`1440x900`) and Mobile (`390x844`) viewports with zero header overlap ($\text{Margin} \ge +12\text{px}$).
+- **Results**: **11 / 11 interactive checks passed (`0` console errors, `0` page errors, `0` window dialogs)** across live/yesterday/tomorrow/historical scoreboards, Scorecard & Lineups modal, `Kobbie Mainoo` global search, `1024x768` navbar responsiveness, `/auth` persistence, `/dugout`, `/inplay-fouls`, `/comparison`, `/leaderboards`, `/league/[slug]`, `/team/[slug]`, `/player/[id]`, `/scouting-studio`, `/referees`, `/simulation`, `/match-predictor`, `/opposition`, and `/transfer-predictor`.
 
-### 3. Frontend Production Build Check
+### 3. TypeScript & Production Build Check
 ```bash
+npx --prefix frontend tsc -p frontend/tsconfig.json --noEmit
 npm --prefix frontend run build
 ```
-- **Results**: All **17 routes** compiled cleanly with 0 TypeScript or linting errors:
+- **Results**: All **17 routes** compiled cleanly with 0 TypeScript or build errors:
   - `○ /` (Early Kickoffs & Live Matchday Hub)
   - `○ /fixtures` (Matchday Calendar)
   - `○ /auth` (Minimal Authentication Terminal)
@@ -246,11 +255,18 @@ npm --prefix frontend run build
 
 ```
 ├── backend/
-│   ├── main.py                     # FastAPI entrypoint, referee & simulation endpoints
+│   ├── main.py                     # FastAPI entrypoint, 60s foul poller & SQLite-backed endpoints
 │   ├── schemas.py                  # Pydantic v2 request/response contracts
+│   ├── Dockerfile                  # Backend container image
 │   └── services/
-│       ├── global_football.py      # League standings, player stats, fuzzy search & fallback cache
+│       ├── database.py             # SQLite persistence (subscriptions, dispatch logs, users, favorites)
+│       ├── live_scoreboard.py      # Real-time ESPN scoreboards, boxscores, standings & player search
+│       ├── global_football.py      # Multi-league catalogs, team schedules, player dossiers & fallbacks
+│       ├── alerts.py               # Telegram Bot API & SMTP dispatch with deduplication
 │       └── live_news.py            # Real-time RSS news aggregator with TTL caching
+├── .github/workflows/ci.yml        # GitHub Actions CI (pytest + tsc + next build)
+├── docker-compose.yml              # Full-stack multi-container orchestration
+├── .env.example                    # Optional Telegram & Football-Data API token template
 ├── frontend/
 │   ├── src/
 │   │   ├── app/

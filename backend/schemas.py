@@ -206,6 +206,7 @@ class LeaderboardsResponse(BaseModel):
 class TelegramAlertTestRequest(BaseModel):
     chat_id: str = Field(..., description="Target Telegram chat ID")
     message: Optional[str] = Field(None, description="Optional custom test message")
+    bot_token: Optional[str] = Field(None, description="Optional Telegram bot token override for testing")
 
 
 class TelegramAlertResponse(BaseModel):
@@ -259,6 +260,21 @@ class GlobalFixtureMatch(BaseModel):
     referee_yellows: float
     referee_reds: float
     h2h_ready: bool
+    espn_league: Optional[str] = "all"
+    league_name: Optional[str] = None
+    league_slug: Optional[str] = None
+    status_state: Optional[str] = "upcoming"
+    status_label: Optional[str] = None
+    home_abbr: Optional[str] = None
+    away_abbr: Optional[str] = None
+    home_logo: Optional[str] = None
+    away_logo: Optional[str] = None
+    home_score: Optional[int] = None
+    away_score: Optional[int] = None
+    venue: Optional[str] = None
+    goals: Optional[List[Dict[str, str]]] = None
+    yellow_cards: Optional[int] = 0
+    red_cards: Optional[int] = 0
 
 
 class GlobalCompetitionFixtures(BaseModel):
@@ -274,6 +290,10 @@ class GlobalFixturesResponse(BaseModel):
     selected_date: str
     total_matches: int
     competitions: List[GlobalCompetitionFixtures]
+    source: Optional[str] = "espn_live"
+    live_count: Optional[int] = 0
+    completed_count: Optional[int] = 0
+    upcoming_count: Optional[int] = 0
 
 
 class GlobalSearchResponse(BaseModel):

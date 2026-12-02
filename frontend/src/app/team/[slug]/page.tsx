@@ -65,16 +65,16 @@ export default function TeamDetailPage() {
 
   useEffect(() => {
     setLoading(true);
-    fetchGlobalTeamDetail(slug)
+    fetchGlobalTeamDetail(slug, venue, historySize)
       .then(setData)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [slug]);
+  }, [slug, venue, historySize]);
 
   const toggleComp = (comp: string) => {
     setSelectedComps((prev) => ({
       ...prev,
-      [comp]: !prev[comp],
+      [comp]: prev[comp] === false ? true : false,
     }));
   };
 
@@ -85,6 +85,56 @@ export default function TeamDetailPage() {
     setToggleTotals(false);
     setH2hToggle(false);
   };
+
+  const allMetricMeta = [...STAT_METRICS, ...AGAINST_METRICS];
+  const activeMetricLabel =
+    activeMetric === "possession"
+      ? "Possession %"
+      : allMetricMeta.find((m) => m.key === activeMetric)?.label || activeMetric;
+
+  const compFilteredMatches = (data?.match_history || []).filter(
+    (m) => selectedComps[m.comp] !== false
+  );
+  const nextOpp = data?.team.next_fixture?.opponent;
+  const h2hMatches =
+    h2hToggle && nextOpp
+      ? compFilteredMatches.filter(
+          (m) => m.opponent.toLowerCase() === nextOpp.toLowerCase()
+        )
+      : [];
+  const displayedMatches =
+    h2hToggle && h2hMatches.length > 0 ? h2hMatches : compFilteredMatches;
+
+  const getMatchMetricDisplay = (
+    m: GlobalTeamDetailResponse["match_history"][number]
+  ): string => {
+    if (activeMetric === "possession") return `${m.possession}%`;
+    if (activeMetric.includes("sot")) return `${m.sot}`;
+    if (activeMetric.includes("shot")) return `${m.shots}`;
+    if (activeMetric.includes("foul")) return `${m.fouls}`;
+    if (activeMetric.includes("card")) return `${m.cards}`;
+    if (activeMetric.includes("tackle") || activeMetric.includes("duel")) {
+      return `${m.fouls + m.sot}`;
+    }
+    if (activeMetric.includes("pass")) return `${m.possession * 7}`;
+    return `${m.shots}`;
+  };
+
+  const getMatchMetricNumeric = (
+    m: GlobalTeamDetailResponse["match_history"][number]
+  ): number => {
+    const raw = parseFloat(getMatchMetricDisplay(m));
+    return Number.isFinite(raw) ? raw : 0;
+  };
+
+  const aggregateTotal = displayedMatches.reduce(
+    (acc, m) => acc + getMatchMetricNumeric(m),
+    0
+  );
+  const aggregateAvg =
+    displayedMatches.length > 0
+      ? (aggregateTotal / displayedMatches.length).toFixed(1)
+      : "0.0";
 
   return (
     <div className="space-y-6 animate-fade-in pb-16 font-body text-cohere-ink">
@@ -327,12 +377,23 @@ export default function TeamDetailPage() {
 
           {/* ── Match History Horizontal Scrollable Log Strip ── */}
           <div className="cohere-card-white overflow-hidden p-0">
-            <div className="px-4 py-3 bg-cohere-soft-stone border-b border-cohere-hairline flex items-center justify-between">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary">
-                Match History Timeline &amp; Performance Breakdown
-              </span>
+            <div className="px-4 py-3 bg-cohere-soft-stone border-b border-cohere-hairline flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary">
+                  Match History Timeline &amp; {activeMetricLabel}
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-cohere-hairline text-cohere-ink font-bold">
+                  {toggleTotals ? `Total: ${aggregateTotal.toFixed(0)}` : `Avg/Match: ${aggregateAvg}`}
+                  {activeMetric === "possession" ? "%" : ""}
+                </span>
+                {h2hToggle && nextOpp && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cohere-coral/15 text-cohere-coral font-bold">
+                    {h2hMatches.length > 0 ? `H2H vs ${nextOpp}` : `All opps (0 prior vs ${nextOpp})`}
+                  </span>
+                )}
+              </div>
               <span className="text-[11px] text-cohere-coral font-mono font-bold">
-                Showing {data?.match_history.length || 0} matches
+                Showing {displayedMatches.length} matches
               </span>
             </div>
 
@@ -340,12 +401,26 @@ export default function TeamDetailPage() {
               <div className="p-12 text-center text-cohere-muted text-xs font-mono">
                 Loading match log strip...
               </div>
+            ) : displayedMatches.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <div className="text-xs font-mono text-cohere-muted">
+                  No fixtures match the active competition filters.
+                </div>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="button-pill-outline text-[11px]"
+                >
+                  Reset Filters
+                </button>
+              </div>
             ) : (
               <div className="overflow-x-auto p-4">
                 <div className="flex gap-2 min-w-max pb-2">
-                  {data?.match_history.map((m, idx) => (
+                  {displayedMatches.map((m, idx) => (
                     <div
                       key={idx}
+                      title={`${m.comp} • ${m.date} vs ${m.opponent} (${m.score})`}
                       className="flex flex-col items-center justify-between w-14 p-2 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline hover:border-cohere-coral transition-all text-center space-y-1.5"
                     >
                       {/* Match Date */}
@@ -382,9 +457,9 @@ export default function TeamDetailPage() {
                         {m.venue}
                       </span>
 
-                      {/* Possession Percentage */}
+                      {/* Selected Metric Value */}
                       <span className="text-[10px] font-mono font-bold text-cohere-coral pt-1 border-t border-cohere-hairline w-full">
-                        {m.possession}%
+                        {getMatchMetricDisplay(m)}
                       </span>
                     </div>
                   ))}

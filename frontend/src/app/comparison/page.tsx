@@ -513,6 +513,10 @@ export default function ComparisonPage() {
 
                 <button
                   type="button"
+                  onClick={() => {
+                    loadPreset(pA.name, pB.name);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
                   className="button-pill-outline w-full mt-3 text-[11px] py-1.5 flex items-center justify-center gap-1.5 hover:bg-cohere-coral hover:text-white hover:border-cohere-coral transition-colors"
                 >
                   <span>Compare Head-to-Head</span>
@@ -537,6 +541,14 @@ export default function ComparisonPage() {
         player={drawerPlayer}
         open={drawerPlayer !== null}
         onClose={() => setDrawerPlayer(null)}
+        onCompareWith={(twinName) => {
+          const found = allPlayers.find((p) => p.name === twinName);
+          if (found) {
+            const targetSlot: "A" | "B" =
+              drawerPlayer?.player_id === playerA?.player_id ? "B" : "A";
+            selectPlayer(found, targetSlot);
+          }
+        }}
       />
     </div>
   );

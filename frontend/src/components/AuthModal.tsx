@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { saveSession } from "@/lib/favorites";
 
 interface Props {
   open: boolean;
@@ -19,16 +20,35 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const completeAuth = (userEmail: string, provider: "credentials" | "google" | "github") => {
+    const derivedName =
+      fullName.trim() ||
+      userEmail
+        .split("@")[0]
+        .replace(/[._]/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    saveSession({
+      email: userEmail,
+      name: derivedName,
+      provider,
+      signedInAt: new Date().toISOString(),
+    });
     setSubmitted(true);
     setTimeout(() => {
       setSubmitted(false);
       onClose();
-    }, 1500);
+    }, 900);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetNotice(null);
+    completeAuth(email, "credentials");
   };
 
   return (
@@ -40,7 +60,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
         className="w-full max-w-[440px] bg-white border border-[#d9d9dd] rounded-[22px] p-8 sm:p-9 relative z-10 shadow-2xl animate-slide-up text-[#212121]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
@@ -52,7 +71,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </svg>
         </button>
 
-        {/* Top Technical Mono Tag */}
         <div className="flex items-center space-x-2 mb-4">
           <span className="inline-block w-2 h-2 rounded-full bg-[#ff7759] animate-pulse" />
           <span className="font-mono text-[12px] uppercase font-bold text-[#ff7759] tracking-[0.28px]">
@@ -60,7 +78,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </span>
         </div>
 
-        {/* Headline & Subtitle */}
         <div className="mb-6">
           <h2 className="font-display font-bold text-[28px] sm:text-[32px] leading-tight text-[#17171c] tracking-[-0.32px]">
             {mode === "signin" ? "Sign in to PlayerStats" : "Create an account"}
@@ -72,13 +89,13 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </p>
         </div>
 
-        {/* Mode Switcher Pill Bar */}
         <div className="w-full bg-[#eeece7] p-1 rounded-[32px] flex items-center mb-6">
           <button
             type="button"
             onClick={() => {
               setMode("signin");
               setSubmitted(false);
+              setResetNotice(null);
             }}
             className={`flex-1 py-2 text-center text-[13px] font-medium rounded-[28px] transition-all cursor-pointer ${
               mode === "signin"
@@ -93,6 +110,7 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
             onClick={() => {
               setMode("signup");
               setSubmitted(false);
+              setResetNotice(null);
             }}
             className={`flex-1 py-2 text-center text-[13px] font-medium rounded-[28px] transition-all cursor-pointer ${
               mode === "signup"
@@ -104,7 +122,12 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </button>
         </div>
 
-        {/* Form or Confirmation */}
+        {resetNotice && (
+          <div className="mb-4 p-3 rounded-lg bg-[#f1f5ff] border border-[#1863dc]/30 text-[#1863dc] text-xs font-mono">
+            {resetNotice}
+          </div>
+        )}
+
         {submitted ? (
           <div className="py-8 text-center space-y-3 font-mono">
             <div className="w-12 h-12 rounded-full bg-[#edfce9] text-[#003c33] flex items-center justify-center mx-auto">
@@ -116,12 +139,11 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
               {mode === "signin" ? "Welcome Back, Analyst!" : "Registration Successful!"}
             </h3>
             <p className="text-xs text-[#75758a]">
-              Authenticated session. Connecting to Matchday Intelligence Engine...
+              Authenticated session active for {email}.
             </p>
           </div>
         ) : (
           <form className="space-y-4" onSubmit={handleSubmit}>
-            {/* Optional Name field for Signup */}
             {mode === "signup" && (
               <div className="space-y-1.5 animate-slide-up">
                 <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
@@ -129,6 +151,7 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
                 </label>
                 <input
                   type="text"
+                  required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g. Pep Guardiola (Technical Staff)"
@@ -137,24 +160,20 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
               </div>
             )}
 
-            {/* Email Field */}
             <div className="space-y-1.5">
               <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
                 Work or Personal Email
               </label>
-              <div className="relative">
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="analyst@club.com"
-                  required
-                  className="w-full h-11 px-3.5 bg-white border border-[#d9d9dd] rounded-lg text-[14px] text-[#212121] placeholder-[#75758a] focus:outline-none focus:border-[#17171c] focus:ring-1 focus:ring-[#17171c] transition-all"
-                />
-              </div>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="analyst@club.com"
+                required
+                className="w-full h-11 px-3.5 bg-white border border-[#d9d9dd] rounded-lg text-[14px] text-[#212121] placeholder-[#75758a] focus:outline-none focus:border-[#17171c] focus:ring-1 focus:ring-[#17171c] transition-all"
+              />
             </div>
 
-            {/* Password Field */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
@@ -163,7 +182,9 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
                 {mode === "signin" && (
                   <button
                     type="button"
-                    onClick={() => alert("Password reset instructions dispatched to your email address.")}
+                    onClick={() =>
+                      setResetNotice(`Recovery instructions sent to ${email || "your inbox"}.`)
+                    }
                     className="text-[13px] font-medium text-[#1863dc] hover:underline underline-offset-2"
                   >
                     Forgot password?
@@ -204,7 +225,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
               </div>
             </div>
 
-            {/* Session Checkbox Option */}
             <div className="pt-1 flex items-center justify-between">
               <label className="flex items-center space-x-2.5 cursor-pointer select-none">
                 <input
@@ -217,7 +237,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
               </label>
             </div>
 
-            {/* Primary CTA Button */}
             <div className="pt-2">
               <button
                 type="submit"
@@ -230,7 +249,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </form>
         )}
 
-        {/* Divider Rule */}
         <div className="relative my-6">
           <div className="absolute inset-0 flex items-center">
             <div className="w-full border-t border-[#d9d9dd]" />
@@ -242,18 +260,12 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </div>
         </div>
 
-        {/* SSO Action Buttons */}
         <div className="grid grid-cols-2 gap-3">
-          {/* Google SSO */}
           <button
             type="button"
             onClick={() => {
               setEmail("google.analyst@club.com");
-              setSubmitted(true);
-              setTimeout(() => {
-                setSubmitted(false);
-                onClose();
-              }, 1200);
+              completeAuth("google.analyst@club.com", "google");
             }}
             className="h-10 px-4 rounded-[30px] border border-[#d9d9dd] bg-white hover:bg-[#fbf8ff] hover:border-[#17171c] text-[#17171c] text-[13px] font-medium flex items-center justify-center space-x-2 transition-colors cursor-pointer"
           >
@@ -266,16 +278,11 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
             <span>Google</span>
           </button>
 
-          {/* GitHub SSO */}
           <button
             type="button"
             onClick={() => {
               setEmail("github.analyst@club.com");
-              setSubmitted(true);
-              setTimeout(() => {
-                setSubmitted(false);
-                onClose();
-              }, 1200);
+              completeAuth("github.analyst@club.com", "github");
             }}
             className="h-10 px-4 rounded-[30px] border border-[#d9d9dd] bg-white hover:bg-[#fbf8ff] hover:border-[#17171c] text-[#17171c] text-[13px] font-medium flex items-center justify-center space-x-2 transition-colors cursor-pointer"
           >
@@ -290,7 +297,6 @@ export default function AuthModal({ open, initialTab = "signin", onClose }: Prop
           </button>
         </div>
 
-        {/* Modal Link to Full Page */}
         <div className="mt-6 pt-4 border-t border-[#d9d9dd] text-center">
           <Link
             href="/auth"

@@ -13,6 +13,7 @@ High-precision ML inference and data analytics engine serving:
 """
 
 from contextlib import asynccontextmanager
+import asyncio
 from datetime import datetime, timezone
 import json
 import logging
@@ -70,6 +71,28 @@ logging.basicConfig(level=logging.INFO)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = PROJECT_ROOT / "models" / "saved"
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+
+
+def _load_dotenv_file() -> None:
+    """Loads optional .env variables (TELEGRAM_BOT_TOKEN, FOOTBALL_DATA_API_KEY, SMTP_*) into os.environ."""
+    env_path = PROJECT_ROOT / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and val:
+                os.environ.setdefault(key, val)
+    except Exception as exc:
+        logger.warning("Could not parse .env file: %s", exc)
+
+
+_load_dotenv_file()
 
 # In-Memory Cache for ML Bundles & Datasets
 ml_artifacts: Dict[str, Any] = {}
@@ -153,8 +176,58 @@ async def lifespan(app: FastAPI):
     ml_artifacts["scouting"] = safe_load_artifact("scouting", scouting_path, retrain_scouting)
     logger.info("Loaded scouting_kmeans.joblib")
 
+    # Initialize SQLite persistence DB & start background live foul poller
+    from backend.services.database import init_db
+    init_db()
+
+    stop_poller = asyncio.Event()
+
+    async def _background_foul_poller() -> None:
+        while not stop_poller.is_set():
+            try:
+                await asyncio.wait_for(stop_poller.wait(), timeout=60.0)
+                break
+            except asyncio.TimeoutError:
+                pass
+            try:
+                subs = get_all_subscriptions()
+                if not subs:
+                    continue
+                # Poll live ESPN match foul counts in worker thread
+                def _poll_once():
+                    from backend.services.live_scoreboard import fetch_live_scoreboard_by_date, fetch_match_scorecard_detail
+                    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                    sb = fetch_live_scoreboard_by_date(today_utc)
+                    live_matches = [m for m in (sb.get("matches") or []) if m.get("status_state") == "live"][:5]
+                    for m in live_matches:
+                        detail = fetch_match_scorecard_detail(m["id"], m.get("espn_league", "all"))
+                        if not detail or not detail.get("rosters"):
+                            continue
+                        match_label = f"{m['home_team']} vs {m['away_team']}"
+                        ref = detail.get("referee") or "Match Official"
+                        for side_key, club_name in [("home", m["home_team"]), ("away", m["away_team"])]:
+                            for p in detail["rosters"].get(side_key) or []:
+                                fouls = int(float(p.get("fouls") or 0))
+                                if fouls >= 2:
+                                    evaluate_foul_incident(
+                                        player_name=p.get("name", "Player"),
+                                        club=club_name,
+                                        fouls=fouls,
+                                        minute=60,
+                                        match_str=match_label,
+                                        referee_name=ref,
+                                        dedup_prefix=f"poll:{m['id']}",
+                                    )
+                await asyncio.to_thread(_poll_once)
+            except Exception as exc:
+                logger.debug("Background foul poller pass skipped: %s", exc)
+
+    poller_task = asyncio.create_task(_background_foul_poller())
+
     yield
 
+    stop_poller.set()
+    poller_task.cancel()
     logger.info("Shutting down Premier League ML Microservice...")
     ml_artifacts.clear()
 
@@ -1027,73 +1100,188 @@ async def get_season_leaderboards(
 # =====================================================================
 # Feature Suite 6: In-Play Fouls & Alerts Engine
 # =====================================================================
+INPLAY_MATCHES_STATE = [
+    {
+        "match_id": "live_match_01",
+        "fixture": "Arsenal vs Chelsea",
+        "minute": 64,
+        "status": "LIVE",
+        "score": "2 - 1",
+        "clock": "64'",
+        "referee": "Anthony Taylor (Strictness: 6.5)",
+        "players": [
+            {"name": "Kai Havertz", "club": "Arsenal", "fouls": 3, "yellow": True, "threshold_breached": True},
+            {"name": "Moises Caicedo", "club": "Chelsea", "fouls": 4, "yellow": True, "threshold_breached": True},
+            {"name": "Declan Rice", "club": "Arsenal", "fouls": 2, "yellow": False, "threshold_breached": True},
+            {"name": "Cole Palmer", "club": "Chelsea", "fouls": 1, "yellow": False, "threshold_breached": False},
+            {"name": "William Saliba", "club": "Arsenal", "fouls": 1, "yellow": False, "threshold_breached": False},
+            {"name": "Nicolas Jackson", "club": "Chelsea", "fouls": 2, "yellow": False, "threshold_breached": True},
+        ],
+    },
+    {
+        "match_id": "live_match_02",
+        "fixture": "Manchester City vs Liverpool",
+        "minute": 32,
+        "status": "LIVE",
+        "score": "1 - 1",
+        "clock": "32'",
+        "referee": "Michael Oliver (Strictness: 5.8)",
+        "players": [
+            {"name": "Rodri", "club": "Manchester City", "fouls": 2, "yellow": False, "threshold_breached": True},
+            {"name": "Alexis Mac Allister", "club": "Liverpool", "fouls": 3, "yellow": True, "threshold_breached": True},
+            {"name": "Erling Haaland", "club": "Manchester City", "fouls": 1, "yellow": False, "threshold_breached": False},
+            {"name": "Darwin Nunez", "club": "Liverpool", "fouls": 2, "yellow": False, "threshold_breached": True},
+        ],
+    },
+    {
+        "match_id": "live_match_03",
+        "fixture": "Real Madrid vs Barcelona",
+        "minute": 78,
+        "status": "LIVE",
+        "score": "3 - 2",
+        "clock": "78'",
+        "referee": "Jesús Gil Manzano (Strictness: 7.2)",
+        "players": [
+            {"name": "Vinícius Júnior", "club": "Real Madrid", "fouls": 1, "yellow": False, "threshold_breached": False},
+            {"name": "Jude Bellingham", "club": "Real Madrid", "fouls": 3, "yellow": True, "threshold_breached": True},
+            {"name": "Lamine Yamal", "club": "Barcelona", "fouls": 2, "yellow": False, "threshold_breached": True},
+            {"name": "Gavi", "club": "Barcelona", "fouls": 4, "yellow": True, "threshold_breached": True},
+        ],
+    },
+    {
+        "match_id": "live_match_04",
+        "fixture": "Bayern Munich vs Borussia Dortmund",
+        "minute": 51,
+        "status": "LIVE",
+        "score": "2 - 0",
+        "clock": "51'",
+        "referee": "Felix Brych (Strictness: 6.0)",
+        "players": [
+            {"name": "Harry Kane", "club": "Bayern Munich", "fouls": 1, "yellow": False, "threshold_breached": False},
+            {"name": "Joshua Kimmich", "club": "Bayern Munich", "fouls": 2, "yellow": False, "threshold_breached": True},
+            {"name": "Emre Can", "club": "Borussia Dortmund", "fouls": 3, "yellow": True, "threshold_breached": True},
+            {"name": "Julian Brandt", "club": "Borussia Dortmund", "fouls": 1, "yellow": False, "threshold_breached": False},
+        ],
+    },
+]
+
+
+_LIVE_FOUL_OVERRIDES: Dict[str, int] = {}
+
+
 @app.get("/api/v1/inplay/matches")
-async def get_inplay_matches():
-    """Returns real-time simulated in-play match status with player foul tallies matching the In-Play 4 counter."""
-    return [
-        {
-            "match_id": "live_match_01",
-            "fixture": "Arsenal vs Chelsea",
-            "minute": 64,
-            "status": "LIVE",
-            "score": "2 - 1",
-            "clock": "64'",
-            "referee": "Anthony Taylor (Strictness: 6.5)",
-            "players": [
-                {"name": "Kai Havertz", "club": "Arsenal", "fouls": 3, "yellow": True, "threshold_breached": True},
-                {"name": "Moises Caicedo", "club": "Chelsea", "fouls": 4, "yellow": True, "threshold_breached": True},
-                {"name": "Declan Rice", "club": "Arsenal", "fouls": 2, "yellow": False, "threshold_breached": True},
-                {"name": "Cole Palmer", "club": "Chelsea", "fouls": 1, "yellow": False, "threshold_breached": False},
-                {"name": "William Saliba", "club": "Arsenal", "fouls": 1, "yellow": False, "threshold_breached": False},
-                {"name": "Nicolas Jackson", "club": "Chelsea", "fouls": 2, "yellow": False, "threshold_breached": True},
-            ]
-        },
-        {
-            "match_id": "live_match_02",
-            "fixture": "Manchester City vs Liverpool",
-            "minute": 32,
-            "status": "LIVE",
-            "score": "1 - 1",
-            "clock": "32'",
-            "referee": "Michael Oliver (Strictness: 5.8)",
-            "players": [
-                {"name": "Rodri", "club": "Manchester City", "fouls": 2, "yellow": False, "threshold_breached": True},
-                {"name": "Alexis Mac Allister", "club": "Liverpool", "fouls": 3, "yellow": True, "threshold_breached": True},
-                {"name": "Erling Haaland", "club": "Manchester City", "fouls": 1, "yellow": False, "threshold_breached": False},
-                {"name": "Darwin Nunez", "club": "Liverpool", "fouls": 2, "yellow": False, "threshold_breached": True},
-            ]
-        },
-        {
-            "match_id": "live_match_03",
-            "fixture": "Real Madrid vs Barcelona",
-            "minute": 78,
-            "status": "LIVE",
-            "score": "3 - 2",
-            "clock": "78'",
-            "referee": "Jesús Gil Manzano (Strictness: 7.2)",
-            "players": [
-                {"name": "Vinícius Júnior", "club": "Real Madrid", "fouls": 1, "yellow": False, "threshold_breached": False},
-                {"name": "Jude Bellingham", "club": "Real Madrid", "fouls": 3, "yellow": True, "threshold_breached": True},
-                {"name": "Lamine Yamal", "club": "Barcelona", "fouls": 2, "yellow": False, "threshold_breached": True},
-                {"name": "Gavi", "club": "Barcelona", "fouls": 4, "yellow": True, "threshold_breached": True},
-            ]
-        },
-        {
-            "match_id": "live_match_04",
-            "fixture": "Bayern Munich vs Borussia Dortmund",
-            "minute": 51,
-            "status": "LIVE",
-            "score": "2 - 0",
-            "clock": "51'",
-            "referee": "Felix Brych (Strictness: 6.0)",
-            "players": [
-                {"name": "Harry Kane", "club": "Bayern Munich", "fouls": 1, "yellow": False, "threshold_breached": False},
-                {"name": "Joshua Kimmich", "club": "Bayern Munich", "fouls": 2, "yellow": False, "threshold_breached": True},
-                {"name": "Emre Can", "club": "Borussia Dortmund", "fouls": 3, "yellow": True, "threshold_breached": True},
-                {"name": "Julian Brandt", "club": "Borussia Dortmund", "fouls": 1, "yellow": False, "threshold_breached": False},
-            ]
-        }
-    ]
+def get_inplay_matches():
+    """Returns real-time live ESPN matches + real boxscore player foul counts alongside mutable alert monitor state."""
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.services.live_scoreboard import fetch_live_scoreboard_by_date, fetch_match_scorecard_detail
+
+    live_rows: List[Dict[str, Any]] = []
+    try:
+        today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        sb = fetch_live_scoreboard_by_date(today_utc)
+        live_candidates = [m for m in (sb.get("matches") or []) if m.get("status_state") == "live"][:5]
+
+        details_by_id: Dict[str, Dict[str, Any]] = {}
+        if live_candidates:
+            with ThreadPoolExecutor(max_workers=min(5, len(live_candidates))) as pool:
+                futs = {
+                    m["id"]: pool.submit(fetch_match_scorecard_detail, m["id"], m.get("espn_league", "all"))
+                    for m in live_candidates
+                }
+                for eid, fut in futs.items():
+                    try:
+                        res = fut.result()
+                        if res:
+                            details_by_id[eid] = res
+                    except Exception:
+                        pass
+
+        for m in live_candidates:
+            detail = details_by_id.get(m["id"])
+            raw_players: List[Dict[str, Any]] = []
+
+            if detail and detail.get("rosters"):
+                combined_roster = []
+                for p in detail["rosters"].get("home") or []:
+                    combined_roster.append((m["home_team"], p))
+                for p in detail["rosters"].get("away") or []:
+                    combined_roster.append((m["away_team"], p))
+
+                scored_players = []
+                for club_name, p in combined_roster:
+                    fouls = int(float(p.get("fouls") or 0))
+                    yc = int(float(p.get("yellow") or 0))
+                    rc = int(float(p.get("red") or 0))
+                    shots = int(float(p.get("shots") or 0))
+                    scored_players.append({
+                        "sort_key": (fouls, yc, rc, shots),
+                        "data": {
+                            "name": p.get("name", "Player"),
+                            "club": club_name,
+                            "fouls": fouls,
+                            "yellow": yc > 0,
+                            "threshold_breached": fouls >= 2,
+                        },
+                    })
+                scored_players.sort(key=lambda item: item["sort_key"], reverse=True)
+                raw_players = [item["data"] for item in scored_players[:6]]
+
+            if not raw_players:
+                raw_players = [
+                    {
+                        "name": g.get("player", "Goalscorer"),
+                        "club": m["home_team"] if g.get("side") == "home" else m["away_team"],
+                        "fouls": 1,
+                        "yellow": False,
+                        "threshold_breached": False,
+                    }
+                    for g in (m.get("goals") or [])[:4]
+                ] or [
+                    {
+                        "name": f"{m['home_abbr'] or 'Home'} Midfielder",
+                        "club": m["home_team"],
+                        "fouls": m.get("yellow_cards", 1),
+                        "yellow": (m.get("yellow_cards", 0) > 0),
+                        "threshold_breached": (m.get("yellow_cards", 0) >= 2),
+                    },
+                ]
+
+            for rp in raw_players:
+                okey = f"{rp['name'].lower()}::{rp['club'].lower()}"
+                if okey in _LIVE_FOUL_OVERRIDES:
+                    rp["fouls"] = _LIVE_FOUL_OVERRIDES[okey]
+                    rp["threshold_breached"] = rp["fouls"] >= 2
+                    rp["yellow"] = rp["yellow"] or rp["fouls"] >= 3
+
+            live_rows.append({
+                "match_id": f"espn_{m['id']}",
+                "fixture": f"{m['home_team']} vs {m['away_team']}",
+                "minute": 45 if "HT" in str(m.get("match_clock", "")) else 60,
+                "status": "LIVE",
+                "score": f"{m.get('home_score', 0)} - {m.get('away_score', 0)}",
+                "clock": m.get("status_label") or "LIVE",
+                "referee": f"{m.get('league_name', 'Live Match')} • {(detail or {}).get('referee') or m.get('venue', '')}",
+                "is_real_espn": True,
+                "espn_event_id": m["id"],
+                "players": raw_players,
+            })
+    except Exception as exc:
+        logger.debug("Live ESPN in-play merge skipped: %s", exc)
+    return live_rows + INPLAY_MATCHES_STATE
+
+
+@app.get("/api/v1/alerts/status")
+def get_alerts_integration_status():
+    """Returns boolean status of external Telegram / Football-Data integrations without exposing keys."""
+    from backend.services.alerts import ALERT_DISPATCH_LOG
+    tg_tok = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    fd_key = os.getenv("FOOTBALL_DATA_API_KEY", "").strip()
+    return {
+        "telegram_configured": bool(tg_tok and tg_tok != "MOCK_TOKEN"),
+        "football_data_configured": bool(fd_key),
+        "active_subscriptions": len(get_all_subscriptions()),
+        "recent_dispatches": len(ALERT_DISPATCH_LOG),
+    }
 
 
 @app.post("/api/v1/alerts/telegram/test", response_model=TelegramAlertResponse)
@@ -1104,7 +1292,7 @@ async def test_telegram_alert(req: TelegramAlertTestRequest):
         "Your Telegram alert dispatch webhook has been connected successfully.\n"
         "You will receive automated in-play notifications when live foul and card thresholds are breached."
     )
-    result = send_telegram_alert(req.chat_id, msg)
+    result = send_telegram_alert(req.chat_id, msg, bot_token=req.bot_token)
     return TelegramAlertResponse(
         alert_id=result["alert_id"],
         status=result["status"],
@@ -1142,7 +1330,16 @@ async def trigger_inplay_foul_event(
     match_str: str = Query("Arsenal vs Chelsea", description="Match string"),
     referee_name: str = Query("Anthony Taylor", description="Match referee"),
 ):
-    """Simulates an in-play foul incident and evaluates against active subscribers."""
+    """Simulates an in-play foul incident, persists state, and evaluates against active subscribers."""
+    _LIVE_FOUL_OVERRIDES[f"{player_name.lower()}::{club.lower()}"] = int(fouls)
+    for match in INPLAY_MATCHES_STATE:
+        for player in match["players"]:
+            if player["name"].lower() == player_name.lower() and player["club"].lower() == club.lower():
+                player["fouls"] = max(int(fouls), int(player["fouls"]) + 1 if int(fouls) <= int(player["fouls"]) else int(fouls))
+                player["threshold_breached"] = player["fouls"] >= 2
+                if player["fouls"] >= 3:
+                    player["yellow"] = True
+
     dispatched = evaluate_foul_incident(
         player_name=player_name,
         club=club,
@@ -1171,7 +1368,7 @@ async def api_get_global_leagues():
 
 
 @app.get("/api/v1/global/fixtures", response_model=GlobalFixturesResponse)
-async def api_get_global_fixtures(
+def api_get_global_fixtures(
     date: Optional[str] = Query(None, description="Match date YYYY-MM-DD")
 ):
     """Returns fixtures grouped by competition accordion with referee strictness metrics."""
@@ -1182,18 +1379,58 @@ async def api_get_global_fixtures(
         selected_date=data["selected_date"],
         total_matches=data["total_matches"],
         competitions=data["competitions"],
+        source=data.get("source", "espn_live"),
+        live_count=data.get("live_count", 0),
+        completed_count=data.get("completed_count", 0),
+        upcoming_count=data.get("upcoming_count", 0),
     )
 
 
+@app.get("/api/v1/live/scoreboard")
+def api_get_live_scoreboard(
+    date: Optional[str] = Query(None, description="Match date YYYY-MM-DD (defaults to today UTC)"),
+    league: Optional[str] = Query(None, description="Optional league slug filter"),
+):
+    """Returns real-time live, scheduled, and historical completed match scorecards via ESPN."""
+    from backend.services.live_scoreboard import fetch_live_scoreboard_by_date
+    target_date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return fetch_live_scoreboard_by_date(target_date, league_filter=league)
+
+
+@app.get("/api/v1/live/match/{event_id}")
+def api_get_live_match_detail(
+    event_id: str,
+    league: str = Query("all", description="Optional ESPN league code e.g. eng.1, esp.1, all"),
+):
+    """Returns full match scorecard detail: boxscore stats, event timeline, and Starting XI/Subs."""
+    from backend.services.live_scoreboard import fetch_match_scorecard_detail
+    detail = fetch_match_scorecard_detail(event_id=event_id, league_code=league)
+    if not detail:
+        raise HTTPException(status_code=404, detail=f"Match scorecard '{event_id}' not found.")
+    return detail
+
+
+@app.get("/api/v1/live/standings/{slug}")
+def api_get_live_standings(slug: str):
+    """Returns live competition standings with ESPN real-time fallback."""
+    from backend.services.live_scoreboard import fetch_espn_standings
+    from backend.services.global_football import get_league_overview
+    live_rows = fetch_espn_standings(slug)
+    if live_rows:
+        return {"league": slug, "source": "espn_live", "standings": live_rows}
+    overview = get_league_overview(slug)
+    return {"league": slug, "source": "fallback", "standings": overview.get("standings", [])}
+
+
 @app.get("/api/v1/global/league/{slug}/standings")
-async def api_get_global_league_standings(slug: str):
+def api_get_global_league_standings(slug: str):
     """Returns 3-column structured overview: Standings, Fixtures, and Player Stat categories."""
     from backend.services.global_football import get_league_overview
     return get_league_overview(slug)
 
 
 @app.get("/api/v1/global/team/{slug}/stats")
-async def api_get_global_team_stats(
+def api_get_global_team_stats(
     slug: str,
     venue: str = Query("all", description="Venue filter: all, home, away"),
     history: str = Query("last_30", description="History sample size: last_5, last_10, last_30, full"),
@@ -1204,7 +1441,7 @@ async def api_get_global_team_stats(
 
 
 @app.get("/api/v1/global/player/{player_id}/stats")
-async def api_get_global_player_stats(
+def api_get_global_player_stats(
     player_id: str,
     started_only: bool = Query(False, description="Filter for started games only"),
     history: str = Query("last_75", description="History sample size"),
@@ -1215,7 +1452,7 @@ async def api_get_global_player_stats(
 
 
 @app.get("/api/v1/global/search", response_model=GlobalSearchResponse)
-async def api_get_global_search(
+def api_get_global_search(
     q: str = Query(..., min_length=1, description="Search keyword for clubs or players")
 ):
     """Provides structured autocomplete across world clubs and players."""
@@ -1241,6 +1478,82 @@ async def api_get_global_news():
     from backend.services.live_news import get_live_football_news
     return await get_live_football_news()
 
+
+@app.get("/api/v1/alerts/logs")
+def api_get_alerts_logs(limit: int = Query(25, ge=1, le=100)):
+    """Returns persisted foul alert subscriptions and recent dispatch history."""
+    from backend.services.alerts import get_dispatch_history
+    return {
+        "subscriptions": get_all_subscriptions(),
+        "dispatches": get_dispatch_history(limit=limit),
+    }
+
+
+class AuthSessionRequest(BaseModel):
+    email: str = Field(..., min_length=3)
+    name: str = Field("", max_length=120)
+    provider: str = Field("credentials")
+
+
+@app.post("/api/v1/auth/session")
+def api_save_auth_session(req: AuthSessionRequest):
+    """Upserts an analyst session profile in SQLite for cross-restart persistence."""
+    from backend.services.database import db_upsert_user
+    profile = db_upsert_user(req.email, req.name, req.provider)
+    return {"status": "authenticated", "session": profile}
+
+
+@app.get("/api/v1/auth/session")
+def api_get_auth_session(email: str = Query(..., min_length=3)):
+    """Retrieves an analyst session profile from SQLite."""
+    from backend.services.database import db_get_user
+    user = db_get_user(email)
+    if not user:
+        raise HTTPException(status_code=404, detail="Session profile not found")
+    return {"session": user}
+
+
+class FavoriteToggleRequest(BaseModel):
+    user_email: str = Field("guest")
+    id: str
+    name: str
+    type: str
+    subtitle: str
+    href: str
+
+
+@app.get("/api/v1/favorites")
+def api_list_favorites(user_email: str = Query("guest")):
+    """Lists SQLite-persisted favorite clubs and players for a user."""
+    from backend.services.database import db_list_favorites
+    return {"favorites": db_list_favorites(user_email)}
+
+
+@app.post("/api/v1/favorites/toggle")
+def api_toggle_favorite(req: FavoriteToggleRequest):
+    """Toggles a starred favorite club/player in SQLite."""
+    from backend.services.database import db_toggle_favorite
+    updated = db_toggle_favorite(
+        req.user_email,
+        {
+            "id": req.id,
+            "name": req.name,
+            "type": req.type,
+            "subtitle": req.subtitle,
+            "href": req.href,
+        },
+    )
+    return {"favorites": updated}
+
+
+@app.get("/api/v1/live/club-form")
+def api_get_live_club_form(
+    home: str = Query(..., description="Home club name"),
+    away: str = Query(..., description="Away club name"),
+):
+    """Looks up real live ESPN table positions & PPG-derived Last-5 form points for Match Predictor."""
+    from backend.services.live_scoreboard import fetch_live_club_form
+    return fetch_live_club_form(home, away)
 
 
 if __name__ == "__main__":

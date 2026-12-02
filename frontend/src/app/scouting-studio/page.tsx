@@ -2,7 +2,15 @@
 
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
-import { scoutPlayerTwin, fetchPlayers, PlayerRecord, ScoutTwinResponse } from "@/lib/api";
+import {
+  scoutPlayerTwin,
+  fetchPlayers,
+  fetchGlobalSearch,
+  PlayerRecord,
+  ScoutTwinResponse,
+  GlobalSearchResponse,
+} from "@/lib/api";
+import Link from "next/link";
 import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
 import {
   ScatterChart,
@@ -48,6 +56,21 @@ export default function ScoutingStudioPage() {
   const [scoutData, setScoutData] = useState<ScoutTwinResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [drawerPlayer, setDrawerPlayer] = useState<PlayerRecord | null>(null);
+  const [globalHits, setGlobalHits] = useState<GlobalSearchResponse["players"]>([]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setGlobalHits([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetchGlobalSearch(q)
+        .then((res) => setGlobalHits(res.players || []))
+        .catch(() => setGlobalHits([]));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     fetchPlayers()
@@ -77,6 +100,17 @@ export default function ScoutingStudioPage() {
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.club.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // When search filters out the currently active player, auto-select the top match
+  useEffect(() => {
+    if (
+      searchQuery.trim() &&
+      filteredPlayers.length > 0 &&
+      !filteredPlayers.some((p) => p.name === selectedPlayer)
+    ) {
+      setSelectedPlayer(filteredPlayers[0].name);
+    }
+  }, [searchQuery, filteredPlayers, selectedPlayer]);
 
   const clusterPoints = (scoutData?.all_cluster_points || []).map((pt) => ({
     x: pt.pca_x,
@@ -192,16 +226,54 @@ export default function ScoutingStudioPage() {
             <select
               value={selectedPlayer}
               onChange={(e) => setSelectedPlayer(e.target.value)}
+              disabled={filteredPlayers.length === 0}
               className="cohere-input font-medium w-full cursor-pointer"
             >
-              {filteredPlayers.map((p) => (
-                <option key={p.player_id} value={p.name}>
-                  {p.name} ({p.club} · {p.position} · €{p.market_value_eur_m}M)
-                </option>
-              ))}
+              {filteredPlayers.length === 0 ? (
+                <option value="">No players match &quot;{searchQuery}&quot;</option>
+              ) : (
+                filteredPlayers.map((p) => (
+                  <option key={p.player_id} value={p.name}>
+                    {p.name} ({p.club} · {p.position} · €{p.market_value_eur_m}M)
+                  </option>
+                ))
+              )}
             </select>
+            {searchQuery.trim() && (
+              <div className="text-[11px] font-mono text-cohere-muted mt-1 flex items-center justify-between">
+                <span>
+                  {filteredPlayers.length} EPL model player{filteredPlayers.length === 1 ? "" : "s"} matched
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="text-cohere-coral hover:underline"
+                >
+                  Clear search
+                </button>
+              </div>
+            )}
           </div>
         </div>
+        {globalHits.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-cohere-hairline">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-cohere-coral font-bold mb-2">
+              Worldwide Player Directory Matches ({globalHits.length}) — Open Full Live Profile
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {globalHits.slice(0, 10).map((gp) => (
+                <Link
+                  key={gp.id}
+                  href={`/player/${encodeURIComponent(gp.id)}`}
+                  className="px-3 py-1 rounded-full bg-cohere-soft-stone hover:bg-cohere-primary hover:text-white text-xs font-medium border border-cohere-hairline transition-colors flex items-center gap-1.5"
+                >
+                  <span>{gp.name}</span>
+                  <span className="text-[10px] opacity-75">({gp.club})</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ── Target Hero: Cohere Product Card ── */}

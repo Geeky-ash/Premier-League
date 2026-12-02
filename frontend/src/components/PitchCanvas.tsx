@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { Sliders, Eye, Layers } from "lucide-react";
 
 export interface PitchPlayer {
@@ -49,6 +50,8 @@ interface PitchCanvasProps {
   homeScore?: number;
   awayScore?: number;
   matchMinute?: string;
+  activeTool?: "vector" | "zone" | "press" | "erase";
+  pinsLocked?: boolean;
 }
 
 export default function PitchCanvas({
@@ -57,11 +60,30 @@ export default function PitchCanvas({
   homeScore = 2,
   awayScore = 2,
   matchMinute = "74'",
+  activeTool,
+  pinsLocked = false,
 }: PitchCanvasProps) {
   const [showChannels, setShowChannels] = useState(true);
   const [showPassLines, setShowPassLines] = useState(true);
   const [showHeatZones, setShowHeatZones] = useState(true);
   const [selectedPlayer, setSelectedPlayer] = useState<PitchPlayer | null>(null);
+
+  useEffect(() => {
+    if (!activeTool) return;
+    if (activeTool === "vector") {
+      setShowPassLines(true);
+      setShowChannels(true);
+    } else if (activeTool === "zone") {
+      setShowChannels(true);
+      setShowHeatZones(true);
+    } else if (activeTool === "press") {
+      setShowHeatZones(true);
+      setShowPassLines(false);
+    } else if (activeTool === "erase") {
+      setShowPassLines(false);
+      setShowHeatZones(false);
+    }
+  }, [activeTool]);
 
   const allPlayers = [...DEFAULT_HOME_PLAYERS, ...DEFAULT_AWAY_PLAYERS];
 
@@ -279,12 +301,14 @@ export default function PitchCanvas({
             return (
               <div
                 key={player.id}
-                onClick={() => setSelectedPlayer(player)}
+                onClick={() => !pinsLocked && setSelectedPlayer(player)}
                 style={{
                   left: `${player.xPercent}%`,
                   top: `${player.yPercent}%`,
                 }}
-                className="group absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer z-10 transition-transform hover:scale-125"
+                className={`group absolute -translate-x-1/2 -translate-y-1/2 z-10 transition-transform ${
+                  pinsLocked ? "cursor-not-allowed" : "cursor-pointer hover:scale-125"
+                }`}
               >
                 {/* Circle Pin */}
                 <div
@@ -341,13 +365,21 @@ export default function PitchCanvas({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setSelectedPlayer(null)}
-            className="text-xs font-mono text-cohere-slate hover:text-cohere-primary px-2 py-1 rounded bg-white border border-cohere-hairline"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/player/${selectedPlayer.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "-")}`}
+              className="text-xs font-mono text-white bg-cohere-coral hover:bg-cohere-coral/90 px-2.5 py-1 rounded font-bold"
+            >
+              Open Dossier →
+            </Link>
+            <button
+              type="button"
+              onClick={() => setSelectedPlayer(null)}
+              className="text-xs font-mono text-cohere-slate hover:text-cohere-primary px-2 py-1 rounded bg-white border border-cohere-hairline"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
     </div>

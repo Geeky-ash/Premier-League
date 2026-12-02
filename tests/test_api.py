@@ -312,3 +312,134 @@ def test_live_news_feed(client: TestClient):
     assert len(res_global.json()) >= 5
 
 
+def test_referees_endpoint(client: TestClient):
+    """Verifies /api/v1/referees returns official referee telemetry."""
+    res = client.get("/api/v1/referees")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert isinstance(data["referees"], list)
+    assert len(data["referees"]) >= 15
+    first = data["referees"][0]
+    assert "referee_name" in first
+    assert "referee_strictness_index" in first
+
+
+def test_tactical_simulation_endpoint(client: TestClient):
+    """Verifies /api/v1/simulation/tactical computes pre/post-sub impact."""
+    res = client.post(
+        "/api/v1/simulation/tactical",
+        json={
+            "minute": 68,
+            "home_team": "Arsenal",
+            "away_team": "Chelsea",
+            "home_score": 1,
+            "away_score": 1,
+            "sub_in": "Leandro Trossard",
+            "sub_out": "Gabriel Martinelli",
+            "formation": "4-2-3-1",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["sub_in"] == "Leandro Trossard"
+    assert "projected_xg_delta" in data
+    assert "win_probability_shift" in data
+
+
+def test_inplay_foul_trigger_persists_in_matches(client: TestClient):
+    """Verifies POST /api/v1/inplay/fouls/trigger mutates GET /api/v1/inplay/matches state."""
+    res_before = client.get("/api/v1/inplay/matches")
+    assert res_before.status_code == 200
+    matches_before = res_before.json()
+    stateful_match = next(m for m in matches_before if m.get("fixture") == "Arsenal vs Chelsea")
+    target_player = stateful_match["players"][0]
+    next_fouls = target_player["fouls"] + 1
+
+    res_trig = client.post(
+        f"/api/v1/inplay/fouls/trigger?player_name={target_player['name']}&club={target_player['club']}&fouls={next_fouls}&minute=74"
+    )
+    assert res_trig.status_code == 200
+
+    res_after = client.get("/api/v1/inplay/matches")
+    assert res_after.status_code == 200
+    updated_match = next(m for m in res_after.json() if m.get("fixture") == "Arsenal vs Chelsea")
+    updated_player = updated_match["players"][0]
+    assert updated_player["fouls"] == next_fouls
+    assert updated_player["threshold_breached"] is (next_fouls >= 2)
+
+
+def test_live_scoreboard_and_universal_player_search(client: TestClient):
+    """Verifies /api/v1/live/scoreboard structure and broad player search across CSV + global directory."""
+    res_sb = client.get("/api/v1/live/scoreboard")
+    assert res_sb.status_code == 200
+    sb = res_sb.json()
+    assert "selected_date" in sb
+    assert "matches" in sb
+    assert "competitions" in sb
+    assert isinstance(sb["matches"], list)
+
+    res_search = client.get("/api/v1/global/search?q=Pickford")
+    assert res_search.status_code == 200
+    hits = res_search.json()
+    assert len(hits["players"]) >= 1
+
+
+def test_alerts_status_and_live_team_schedule(client: TestClient):
+    """Verifies /api/v1/alerts/status schema and live team schedule structure."""
+    res_status = client.get("/api/v1/alerts/status")
+    assert res_status.status_code == 200
+    st = res_status.json()
+    assert "telegram_configured" in st
+    assert "football_data_configured" in st
+    assert isinstance(st["active_subscriptions"], int)
+
+    res_team = client.get("/api/v1/global/team/chelsea/stats?venue=all&history=last_10")
+    assert res_team.status_code == 200
+    tdata = res_team.json()
+    assert tdata["team"]["slug"] == "chelsea"
+    assert len(tdata["match_history"]) >= 1
+    assert "shots" in tdata["match_history"][0]
+
+
+def test_sqlite_auth_favorites_alerts_logs_and_club_form(client: TestClient):
+    """Verifies persistent SQLite auth session, starred favorites toggle, alert logs, and live club form."""
+    res_auth = client.post(
+        "/api/v1/auth/session",
+        json={"email": "qa.analyst@club.com", "name": "QA Analyst", "provider": "credentials"},
+    )
+    assert res_auth.status_code == 200
+    assert res_auth.json()["session"]["email"] == "qa.analyst@club.com"
+
+    res_get = client.get("/api/v1/auth/session?email=qa.analyst@club.com")
+    assert res_get.status_code == 200
+    assert res_get.json()["session"]["name"] == "QA Analyst"
+
+    res_fav = client.post(
+        "/api/v1/favorites/toggle",
+        json={
+            "user_email": "qa.analyst@club.com",
+            "id": "player:bukayo-saka",
+            "name": "Bukayo Saka",
+            "type": "player",
+            "subtitle": "Arsenal • FW",
+            "href": "/player/bukayo-saka",
+        },
+    )
+    assert res_fav.status_code == 200
+    assert "favorites" in res_fav.json()
+
+    res_logs = client.get("/api/v1/alerts/logs?limit=10")
+    assert res_logs.status_code == 200
+    logs_data = res_logs.json()
+    assert "subscriptions" in logs_data
+    assert "dispatches" in logs_data
+
+    res_form = client.get("/api/v1/live/club-form?home=Arsenal&away=Chelsea")
+    assert res_form.status_code == 200
+    form_data = res_form.json()
+    assert "source" in form_data
+
+
+

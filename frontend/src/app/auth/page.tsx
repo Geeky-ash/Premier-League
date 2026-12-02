@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { saveSession } from "@/lib/favorites";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -13,20 +14,38 @@ export default function AuthPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [policyModal, setPolicyModal] = useState<"terms" | "privacy" | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const completeAuth = (userEmail: string, provider: "credentials" | "google" | "github") => {
+    const derivedName =
+      fullName.trim() ||
+      userEmail
+        .split("@")[0]
+        .replace(/[._]/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    saveSession({
+      email: userEmail,
+      name: derivedName,
+      provider,
+      signedInAt: new Date().toISOString(),
+    });
     setSubmitted(true);
     setTimeout(() => {
       router.push("/");
-    }, 1200);
+    }, 900);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetNotice(null);
+    completeAuth(email, "credentials");
   };
 
   return (
     <div className="min-h-screen bg-white flex flex-col justify-between selection:bg-[#ff7759] selection:text-white font-body text-[#212121]">
-      {/* 1. MINIMAL TOP BAR */}
       <header className="w-full h-16 bg-white border-b border-[#d9d9dd] px-6 lg:px-12 flex items-center justify-between shrink-0">
-        {/* Left Brand Identity */}
         <Link href="/" className="flex items-center space-x-3 group">
           <div className="w-7 h-7 bg-[#17171c] rounded-md flex items-center justify-center text-white font-display font-bold text-sm tracking-tight transition-transform group-hover:scale-105">
             C
@@ -41,7 +60,6 @@ export default function AuthPage() {
           </div>
         </Link>
 
-        {/* Right Secondary Link */}
         <div className="flex items-center">
           <Link
             href="/"
@@ -55,12 +73,9 @@ export default function AuthPage() {
         </div>
       </header>
 
-      {/* 2. MAIN CENTERED CONTENT AREA WITH TACTICAL ACCENTS */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-12 relative overflow-hidden min-h-[calc(100vh-64px)]">
-        {/* Subtle Tactical Watermark Geometry */}
         <div className="absolute inset-0 pointer-events-none opacity-40 tactical-grid-bg" />
 
-        {/* Center Pitch Corner Arc Markings (Hairline accents #d9d9dd) */}
         <div className="absolute top-12 left-12 w-24 h-24 border-t border-l border-[#d9d9dd] pointer-events-none hidden md:block">
           <span className="absolute top-2 left-2 text-[10px] font-mono text-[#75758a]">
             COORD_X 0.00
@@ -82,9 +97,7 @@ export default function AuthPage() {
           </span>
         </div>
 
-        {/* CENTERED AUTHENTICATION CARD (max-w-[440px]) */}
         <div className="w-full max-w-[440px] bg-white border border-[#d9d9dd] rounded-[22px] p-8 sm:p-9 relative z-10 shadow-sm">
-          {/* Top Technical Mono Tag */}
           <div className="flex items-center space-x-2 mb-4">
             <span className="inline-block w-2 h-2 rounded-full bg-[#ff7759] animate-pulse" />
             <span className="font-mono text-[12px] uppercase font-bold text-[#ff7759] tracking-[0.28px]">
@@ -92,7 +105,6 @@ export default function AuthPage() {
             </span>
           </div>
 
-          {/* Headline & Subtitle */}
           <div className="mb-6">
             <h1 className="font-display font-bold text-[32px] leading-tight text-[#17171c] tracking-[-0.32px]">
               {mode === "signin" ? "Sign in to PlayerStats" : "Create an account"}
@@ -104,13 +116,13 @@ export default function AuthPage() {
             </p>
           </div>
 
-          {/* Mode Switcher Pill Bar (Segmented track in #eeece7 Soft Stone) */}
           <div className="w-full bg-[#eeece7] p-1 rounded-[32px] flex items-center mb-6">
             <button
               type="button"
               onClick={() => {
                 setMode("signin");
                 setSubmitted(false);
+                setResetNotice(null);
               }}
               className={`flex-1 py-2 text-center text-[13px] font-medium rounded-[28px] transition-all cursor-pointer ${
                 mode === "signin"
@@ -125,6 +137,7 @@ export default function AuthPage() {
               onClick={() => {
                 setMode("signup");
                 setSubmitted(false);
+                setResetNotice(null);
               }}
               className={`flex-1 py-2 text-center text-[13px] font-medium rounded-[28px] transition-all cursor-pointer ${
                 mode === "signup"
@@ -136,7 +149,12 @@ export default function AuthPage() {
             </button>
           </div>
 
-          {/* Form or Confirmation */}
+          {resetNotice && (
+            <div className="mb-4 p-3 rounded-lg bg-[#f1f5ff] border border-[#1863dc]/30 text-[#1863dc] text-xs font-mono">
+              {resetNotice}
+            </div>
+          )}
+
           {submitted ? (
             <div className="py-8 text-center space-y-3 font-mono">
               <div className="w-12 h-12 rounded-full bg-[#edfce9] text-[#003c33] flex items-center justify-center mx-auto">
@@ -148,12 +166,11 @@ export default function AuthPage() {
                 {mode === "signin" ? "Welcome Back, Analyst!" : "Registration Successful!"}
               </h3>
               <p className="text-xs text-[#75758a]">
-                Authenticated session. Connecting to Matchday Intelligence Engine...
+                Authenticated session for {email}. Redirecting to Matchday Hub...
               </p>
             </div>
           ) : (
             <form className="space-y-4" onSubmit={handleSubmit}>
-              {/* Optional Name field for Signup */}
               {mode === "signup" && (
                 <div className="space-y-1.5 animate-slide-up">
                   <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
@@ -161,6 +178,7 @@ export default function AuthPage() {
                   </label>
                   <input
                     type="text"
+                    required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="e.g. Pep Guardiola (Technical Staff)"
@@ -169,7 +187,6 @@ export default function AuthPage() {
                 </div>
               )}
 
-              {/* Email Field */}
               <div className="space-y-1.5">
                 <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
                   Work or Personal Email
@@ -186,7 +203,6 @@ export default function AuthPage() {
                 </div>
               </div>
 
-              {/* Password Field */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#17171c]">
@@ -195,7 +211,11 @@ export default function AuthPage() {
                   {mode === "signin" && (
                     <button
                       type="button"
-                      onClick={() => alert("Password reset instructions dispatched to your email address.")}
+                      onClick={() =>
+                        setResetNotice(
+                          `Recovery link queued for ${email || "your inbox"}. Check spam if delayed.`
+                        )
+                      }
                       className="text-[13px] font-medium text-[#1863dc] hover:underline underline-offset-2"
                     >
                       Forgot password?
@@ -236,7 +256,6 @@ export default function AuthPage() {
                 </div>
               </div>
 
-              {/* Session Checkbox Option */}
               <div className="pt-1 flex items-center justify-between">
                 <label className="flex items-center space-x-2.5 cursor-pointer select-none">
                   <input
@@ -249,7 +268,6 @@ export default function AuthPage() {
                 </label>
               </div>
 
-              {/* Primary CTA Button */}
               <div className="pt-2">
                 <button
                   type="submit"
@@ -262,7 +280,6 @@ export default function AuthPage() {
             </form>
           )}
 
-          {/* Divider Rule */}
           <div className="relative my-6">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-[#d9d9dd]" />
@@ -274,17 +291,12 @@ export default function AuthPage() {
             </div>
           </div>
 
-          {/* SSO Action Buttons */}
           <div className="grid grid-cols-2 gap-3">
-            {/* Google SSO */}
             <button
               type="button"
               onClick={() => {
                 setEmail("google.analyst@club.com");
-                setSubmitted(true);
-                setTimeout(() => {
-                  router.push("/");
-                }, 1200);
+                completeAuth("google.analyst@club.com", "google");
               }}
               className="h-10 px-4 rounded-[30px] border border-[#d9d9dd] bg-white hover:bg-[#fbf8ff] hover:border-[#17171c] text-[#17171c] text-[13px] font-medium flex items-center justify-center space-x-2 transition-colors cursor-pointer"
             >
@@ -297,15 +309,11 @@ export default function AuthPage() {
               <span>Google</span>
             </button>
 
-            {/* GitHub SSO */}
             <button
               type="button"
               onClick={() => {
                 setEmail("github.analyst@club.com");
-                setSubmitted(true);
-                setTimeout(() => {
-                  router.push("/");
-                }, 1200);
+                completeAuth("github.analyst@club.com", "github");
               }}
               className="h-10 px-4 rounded-[30px] border border-[#d9d9dd] bg-white hover:bg-[#fbf8ff] hover:border-[#17171c] text-[#17171c] text-[13px] font-medium flex items-center justify-center space-x-2 transition-colors cursor-pointer"
             >
@@ -321,21 +329,58 @@ export default function AuthPage() {
           </div>
         </div>
 
-        {/* 4. MINIMAL FOOTER MICROCOPY */}
         <div className="mt-8 text-center relative z-10">
           <p className="text-[12px] text-[#93939f] font-normal max-w-sm mx-auto leading-relaxed">
             By continuing, you agree to PlayerStats{" "}
-            <a href="#terms" className="underline hover:text-[#17171c] transition-colors">
+            <button
+              type="button"
+              onClick={() => setPolicyModal("terms")}
+              className="underline hover:text-[#17171c] transition-colors"
+            >
               Terms of Service
-            </a>{" "}
+            </button>{" "}
             and{" "}
-            <a href="#privacy" className="underline hover:text-[#17171c] transition-colors">
+            <button
+              type="button"
+              onClick={() => setPolicyModal("privacy")}
+              className="underline hover:text-[#17171c] transition-colors"
+            >
               Privacy Policy
-            </a>
+            </button>
             .
           </p>
         </div>
       </main>
+
+      {policyModal && (
+        <div
+          className="fixed inset-0 z-50 bg-[#17171c]/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPolicyModal(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white border border-[#d9d9dd] rounded-xl p-6 shadow-xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display font-bold text-base text-[#17171c]">
+              {policyModal === "terms" ? "PlayerStats Terms of Service" : "Privacy & Data Policy"}
+            </h3>
+            <p className="text-xs text-[#616161] leading-relaxed">
+              {policyModal === "terms"
+                ? "Analyst access grants non-exclusive usage of PlayerStats telemetry, ML forecasts, and referee models for club and analytical evaluation."
+                : "Your session metadata and starred team/player preferences are persisted solely in browser local storage without external tracking."}
+            </p>
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setPolicyModal(null)}
+                className="px-4 py-1.5 rounded-full bg-[#17171c] text-white text-xs font-medium"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
