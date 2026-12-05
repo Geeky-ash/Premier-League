@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useState } from "react";
 import Link from "next/link";
 import {
@@ -148,6 +149,12 @@ export default function SimulationPage() {
 
   return (
     <div className="min-h-screen bg-cohere-canvas text-cohere-primary pb-20">
+      <div className="max-w-[1440px] mx-auto px-4 pt-4">
+        <DemoDataNotice>
+          Substitution impact is a simple fatigue-based formula that does not depend on the players chosen; it
+          is not a match simulation.
+        </DemoDataNotice>
+      </div>
       {/* ── Top Microcopy Telemetry Bar ── */}
       <div className="w-full bg-cohere-black text-white px-4 py-2 border-b border-cohere-hairline">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between text-xs font-mono">

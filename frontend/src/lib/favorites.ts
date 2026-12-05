@@ -1,6 +1,10 @@
 "use client";
 
-import { syncAuthSession, syncFavoriteToggle } from "./api";
+import { syncFavoriteToggle } from "./api";
+import { loadSession } from "./session";
+
+export type { AnalystSession } from "./session";
+export { loadSession, saveSession, clearSession } from "./session";
 
 export interface FavoriteItem {
   id: string;
@@ -10,15 +14,7 @@ export interface FavoriteItem {
   href: string;
 }
 
-export interface AnalystSession {
-  email: string;
-  name: string;
-  provider: "credentials" | "google" | "github";
-  signedInAt: string;
-}
-
 const FAVORITES_KEY = "playerstats_favorites_v1";
-const AUTH_KEY = "playerstats_session_v1";
 
 const DEFAULT_FAVORITES: FavoriteItem[] = [
   {
@@ -73,40 +69,14 @@ export function toggleFavorite(item: FavoriteItem): FavoriteItem[] {
   if (typeof window !== "undefined") {
     window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
     window.dispatchEvent(new Event("playerstats:favorites-updated"));
-    const user = loadSession();
-    syncFavoriteToggle(user?.email || "guest", item).catch(() => {});
+    // Only signed-in users have a server-side copy; guests keep favorites in this browser only.
+    if (loadSession()) {
+      syncFavoriteToggle(item).catch(() => {});
+    }
   }
   return next;
 }
 
 export function isFavorited(id: string): boolean {
   return loadFavorites().some((f) => f.id === id);
-}
-
-export function loadSession(): AnalystSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(AUTH_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as AnalystSession;
-  } catch {
-    return null;
-  }
-}
-
-export function saveSession(session: AnalystSession): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(AUTH_KEY, JSON.stringify(session));
-  window.dispatchEvent(new Event("playerstats:auth-updated"));
-  syncAuthSession({
-    email: session.email,
-    name: session.name,
-    provider: session.provider,
-  }).catch(() => {});
-}
-
-export function clearSession(): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(AUTH_KEY);
-  window.dispatchEvent(new Event("playerstats:auth-updated"));
 }

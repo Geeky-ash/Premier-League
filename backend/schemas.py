@@ -9,6 +9,7 @@ class HealthResponse(BaseModel):
     status: str = "healthy"
     version: str = "1.0.0"
     models_loaded: Dict[str, bool]
+    data_provenance: Optional[Dict[str, str]] = None
     timestamp: str
 
 
@@ -73,6 +74,8 @@ class MatchPredictResponse(BaseModel):
     fair_odds: Optional[Dict[str, float]] = None
     key_drivers: Optional[List[str]] = None
     referee_impact: Optional[Dict[str, Any]] = None
+    outcome_signal: Optional[Dict[str, Any]] = None
+    model_info: Optional[Dict[str, Any]] = None
 
 
 # --- Player Scouting System ---
@@ -186,6 +189,8 @@ class H2HResponse(BaseModel):
     avg_total_cards: float
     btts_rate: float
     top_player_props: List[H2HPlayerProp]
+    data_source: str = "none"
+    data_note: Optional[str] = None
 
 
 # --- Season Leaderboards Schemas ---
@@ -209,10 +214,12 @@ class LeaderboardsResponse(BaseModel):
 
 
 # --- Alert System Schemas ---
+# Telegram numeric chat IDs (groups are negative) or public @channel usernames
+TELEGRAM_CHAT_ID_PATTERN = r"^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$"
+
+
 class TelegramAlertTestRequest(BaseModel):
-    chat_id: str = Field(..., description="Target Telegram chat ID")
-    message: Optional[str] = Field(None, description="Optional custom test message")
-    bot_token: Optional[str] = Field(None, description="Optional Telegram bot token override for testing")
+    chat_id: str = Field(..., pattern=TELEGRAM_CHAT_ID_PATTERN, description="Target Telegram chat ID")
 
 
 class TelegramAlertResponse(BaseModel):
@@ -224,10 +231,15 @@ class TelegramAlertResponse(BaseModel):
 
 
 class InPlayFoulSubscribeRequest(BaseModel):
-    chat_id: str = Field(..., description="Telegram chat ID for alert delivery")
+    chat_id: str = Field(..., pattern=TELEGRAM_CHAT_ID_PATTERN, description="Telegram chat ID for alert delivery")
     foul_threshold: int = Field(2, ge=1, le=10, description="Notify when player hits or exceeds this foul count")
-    player_name: Optional[str] = Field("ANY_PLAYER", description="Specific player name or ANY_PLAYER")
-    email: Optional[str] = Field(None, description="Optional email for secondary notification dispatch")
+    player_name: Optional[str] = Field("ANY_PLAYER", max_length=80, description="Specific player name or ANY_PLAYER")
+    email: Optional[str] = Field(
+        None,
+        max_length=254,
+        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+        description="Optional email for secondary notification dispatch",
+    )
 
 
 class InPlayFoulSubscribeResponse(BaseModel):

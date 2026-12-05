@@ -85,6 +85,22 @@ def init_db() -> None:
                 );
                 """
             )
+            _migrate(conn)
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> List[str]:
+    return [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Adds columns introduced after the first schema version (idempotent)."""
+    user_cols = _columns(conn, "analyst_users")
+    if "password_hash" not in user_cols:
+        conn.execute("ALTER TABLE analyst_users ADD COLUMN password_hash TEXT")
+    if "created_at" not in user_cols:
+        conn.execute("ALTER TABLE analyst_users ADD COLUMN created_at TEXT")
+    if "owner_email" not in _columns(conn, "foul_subscriptions"):
+        conn.execute("ALTER TABLE foul_subscriptions ADD COLUMN owner_email TEXT")
 
 
 def db_save_subscription(sub: Dict[str, Any]) -> None:
@@ -94,8 +110,8 @@ def db_save_subscription(sub: Dict[str, Any]) -> None:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO foul_subscriptions
-                (subscription_id, chat_id, email, foul_threshold, player_name, match_id, created_at, active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (subscription_id, chat_id, email, foul_threshold, player_name, match_id, created_at, active, owner_email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sub["subscription_id"],
@@ -106,6 +122,7 @@ def db_save_subscription(sub: Dict[str, Any]) -> None:
                     sub.get("match_id") or "ALL_MATCHES",
                     sub["created_at"],
                     1 if sub.get("active", True) else 0,
+                    sub.get("owner_email"),
                 ),
             )
 
@@ -127,6 +144,7 @@ def db_list_subscriptions() -> List[Dict[str, Any]]:
             "match_id": r["match_id"],
             "created_at": r["created_at"],
             "active": bool(r["active"]),
+            "owner_email": r["owner_email"],
         }
         for r in rows
     ]
@@ -157,13 +175,23 @@ def db_log_dispatch(record: Dict[str, Any]) -> None:
             )
 
 
-def db_list_dispatches(limit: int = 50) -> List[Dict[str, Any]]:
+def db_list_dispatches(limit: int = 50, chat_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Lists recent dispatches, optionally restricted to the given chat ids (empty list -> none)."""
     init_db()
+    if chat_ids is not None and not chat_ids:
+        return []
     with _DB_LOCK:
         with _connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM alert_dispatch_log ORDER BY id DESC LIMIT ?", (int(limit),)
-            ).fetchall()
+            if chat_ids is None:
+                rows = conn.execute(
+                    "SELECT * FROM alert_dispatch_log ORDER BY id DESC LIMIT ?", (int(limit),)
+                ).fetchall()
+            else:
+                marks = ",".join("?" for _ in chat_ids)
+                rows = conn.execute(
+                    f"SELECT * FROM alert_dispatch_log WHERE chat_id IN ({marks}) ORDER BY id DESC LIMIT ?",
+                    (*chat_ids, int(limit)),
+                ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -180,25 +208,65 @@ def db_mark_foul_dedup(dedup_key: str) -> bool:
             return cur.rowcount > 0
 
 
-def db_upsert_user(email: str, name: str, provider: str) -> Dict[str, Any]:
+class UserExistsError(Exception):
+    """Raised when registering an email that already has a password set."""
+
+
+def _public_user(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "email": row["email"],
+        "name": row["name"],
+        "provider": row["provider"],
+        "signedInAt": row["signed_in_at"],
+    }
+
+
+def db_create_user(email: str, name: str, password_hash: str) -> Dict[str, Any]:
+    """Creates a password account. Rows left by the old password-less flow can be claimed once."""
     init_db()
-    now = datetime.now(timezone.utc).isoformat()
     clean_email = email.strip().lower()
+    display = name.strip() or clean_email.split("@")[0]
+    now = datetime.now(timezone.utc).isoformat()
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT password_hash FROM analyst_users WHERE email = ?", (clean_email,)
+            ).fetchone()
+            if row is not None and row["password_hash"]:
+                raise UserExistsError(clean_email)
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO analyst_users
+                (email, name, provider, signed_in_at, password_hash, created_at)
+                VALUES (?, ?, 'credentials', ?, ?, ?)
+                """,
+                (clean_email, display, now, password_hash, now),
+            )
+            created = conn.execute("SELECT * FROM analyst_users WHERE email = ?", (clean_email,)).fetchone()
+    return _public_user(created)
+
+
+def db_get_user_with_hash(email: str) -> Optional[Dict[str, Any]]:
+    """Returns the user plus password hash (for login verification only)."""
+    init_db()
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM analyst_users WHERE email = ?", (email.strip().lower(),)
+            ).fetchone()
+    if not row:
+        return None
+    return {**_public_user(row), "password_hash": row["password_hash"]}
+
+
+def db_touch_login(email: str) -> None:
+    init_db()
     with _DB_LOCK:
         with _connect() as conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO analyst_users (email, name, provider, signed_in_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (clean_email, name.strip() or clean_email.split("@")[0], provider, now),
+                "UPDATE analyst_users SET signed_in_at = ? WHERE email = ?",
+                (datetime.now(timezone.utc).isoformat(), email.strip().lower()),
             )
-    return {
-        "email": clean_email,
-        "name": name.strip() or clean_email.split("@")[0],
-        "provider": provider,
-        "signedInAt": now,
-    }
 
 
 def db_get_user(email: str) -> Optional[Dict[str, Any]]:
@@ -208,14 +276,7 @@ def db_get_user(email: str) -> Optional[Dict[str, Any]]:
             row = conn.execute(
                 "SELECT * FROM analyst_users WHERE email = ?", (email.strip().lower(),)
             ).fetchone()
-    if not row:
-        return None
-    return {
-        "email": row["email"],
-        "name": row["name"],
-        "provider": row["provider"],
-        "signedInAt": row["signed_in_at"],
-    }
+    return _public_user(row) if row else None
 
 
 def db_list_favorites(user_email: str = "guest") -> List[Dict[str, Any]]:

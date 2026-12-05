@@ -26,6 +26,7 @@ import {
   triggerInPlayFoul,
 } from "@/lib/api";
 import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
+import { loadSession } from "@/lib/session";
 
 export default function InPlayFoulsPage() {
   const [matches, setMatches] = useState<any[]>([]);
@@ -34,7 +35,6 @@ export default function InPlayFoulsPage() {
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [telegramChatId, setTelegramChatId] = useState("");
-  const [telegramBotToken, setTelegramBotToken] = useState("");
   const [emailInput, setEmailInput] = useState("");
   const [foulThreshold, setFoulThreshold] = useState(2);
   const [alertSuccessToast, setAlertSuccessToast] = useState<string | null>(null);
@@ -55,9 +55,13 @@ export default function InPlayFoulsPage() {
     fetchAlertsStatus()
       .then(setAlertsStatus)
       .catch(() => {});
-    fetchAlertsLogs(15)
-      .then(setAlertsLogs)
-      .catch(() => {});
+    if (loadSession()) {
+      fetchAlertsLogs(15)
+        .then(setAlertsLogs)
+        .catch(() => setAlertsLogs(null));
+    } else {
+      setAlertsLogs(null);
+    }
   };
 
   useEffect(() => {
@@ -73,11 +77,7 @@ export default function InPlayFoulsPage() {
     }
     setTestingAlert(true);
     try {
-      const res = await testTelegramAlert(
-        telegramChatId.trim(),
-        undefined,
-        telegramBotToken.trim() || undefined
-      );
+      const res = await testTelegramAlert(telegramChatId.trim());
       setAlertErrorToast(null);
       setAlertSuccessToast(`Dispatched test notification to chat ID ${telegramChatId}! (${res.status})`);
       setTimeout(() => setAlertSuccessToast(null), 5000);
@@ -136,12 +136,13 @@ export default function InPlayFoulsPage() {
       });
       setAlertErrorToast(null);
       setAlertSuccessToast(
-        `Foul event triggered for ${playerName} (${nextFouls} fouls). ${res.alerts_dispatched} alert(s) dispatched to Telegram subscribers!`
+        `Foul event triggered for ${playerName} (${nextFouls} fouls). ${res.alerts_dispatched} alert(s) sent to your subscriptions.`
       );
       loadLiveMatches();
       setTimeout(() => setAlertSuccessToast(null), 6000);
     } catch (e: any) {
       showError(`Trigger failed: ${e.message}`);
+      loadLiveMatches();
     }
   };
 
@@ -351,7 +352,9 @@ export default function InPlayFoulsPage() {
           </div>
           {(alertsLogs?.subscriptions || []).length === 0 ? (
             <div className="text-xs text-cohere-muted font-mono py-4">
-              No active rules yet. Click &quot;Configure Telegram Alerts&quot; above to persist a threshold trigger.
+              {alertsLogs
+                ? <>No active rules yet. Click &quot;Configure Telegram Alerts&quot; above to persist a threshold trigger.</>
+                : "Sign in to see and manage your alert rules."}
             </div>
           ) : (
             <div className="space-y-2 max-h-56 overflow-y-auto">
@@ -473,22 +476,12 @@ export default function InPlayFoulsPage() {
                 </span>
               </div>
 
-              <div>
-                <label className="text-xs font-mono font-bold text-cohere-ink block mb-1.5">
-                  Optional Bot Token Override (@BotFather)
-                </label>
-                <input
-                  type="password"
-                  placeholder={
-                    alertsStatus?.telegram_configured
-                      ? "Loaded from server TELEGRAM_BOT_TOKEN"
-                      : "Optional: paste Bot Token for live ping test"
-                  }
-                  value={telegramBotToken}
-                  onChange={(e) => setTelegramBotToken(e.target.value)}
-                  className="cohere-input w-full bg-white border border-cohere-hairline text-cohere-ink px-3 py-2 rounded-sm"
-                />
-              </div>
+              <p className="text-[11px] text-cohere-muted leading-relaxed">
+                {alertsStatus?.telegram_configured
+                  ? "Alerts are sent by this site's Telegram bot. Start a chat with the bot first so it can message you."
+                  : "No Telegram bot is configured on the server, so alerts are only simulated and logged."}{" "}
+                You need to be signed in to test or save alert rules.
+              </p>
 
               <div>
                 <label className="text-xs font-mono font-bold text-cohere-ink block mb-1.5">

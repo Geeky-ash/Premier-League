@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from backend.main import app
 from data_ingestion.fetch_referee_data import calculate_referee_strictness, get_enriched_referee_df
+from tests.conftest import register_user
 
 
 @pytest.fixture
@@ -22,6 +23,9 @@ def test_health_check(client: TestClient):
     assert data["models_loaded"]["transfer_model"] is True
     assert data["models_loaded"]["match_model"] is True
     assert data["models_loaded"]["scouting_model"] is True
+    assert data["models_loaded"]["match_model_real"] is True
+    assert data["data_provenance"]["players_transfer_values_scouting"].startswith("synthetic")
+    assert data["data_provenance"]["match_predictor"].startswith("real")
 
 
 def test_get_players(client: TestClient):
@@ -150,16 +154,33 @@ def test_opposition_against_stats(client: TestClient):
 
 
 def test_h2h_snapshot(client: TestClient):
-    """Verifies that /api/v1/h2h/{home}/{away} returns 10-match comparison and top player props."""
+    """H2H comes from real Premier League results, is deterministic, and invents no player props."""
     response = client.get("/api/v1/h2h/Arsenal/Chelsea")
     assert response.status_code == 200
     data = response.json()
     assert data["home_team"] == "Arsenal"
     assert data["away_team"] == "Chelsea"
+    assert data["data_source"] == "football-data.co.uk"
     assert data["total_matches_analyzed"] == 10
-    assert data["home_win_rate"] >= 0
-    assert len(data["top_player_props"]) == 5
-    assert "hit_rate" in data["top_player_props"][0]
+    assert data["home_wins"] + data["draws"] + data["away_wins"] == 10
+    assert data["top_player_props"] == []
+    assert "football-data.co.uk" in data["data_note"]
+
+    # Same request, same answer (the old version seeded an RNG from hash(), which changes per process)
+    assert client.get("/api/v1/h2h/Arsenal/Chelsea").json() == data
+
+    # Perspective flips cleanly when the clubs are swapped
+    flipped = client.get("/api/v1/h2h/Chelsea/Arsenal").json()
+    assert flipped["home_wins"] == data["away_wins"]
+    assert flipped["away_wins"] == data["home_wins"]
+
+
+def test_h2h_without_meetings_reports_zero(client: TestClient):
+    """Clubs that never met in the Premier League data return an empty record, not made-up numbers."""
+    data = client.get("/api/v1/h2h/Arsenal/Derby%20County").json()
+    assert data["total_matches_analyzed"] == 0
+    assert data["home_win_rate"] == 0.0
+    assert data["data_source"] == "none"
 
 
 def test_leaderboards(client: TestClient):
@@ -174,31 +195,110 @@ def test_leaderboards(client: TestClient):
         assert data["leaders"][0]["stat_value"] >= data["leaders"][1]["stat_value"]
 
 
-def test_telegram_alert_and_inplay_subscribe(client: TestClient):
-    """Verifies Telegram alert testing and in-play subscription dispatch."""
-    # Test Telegram dispatch
-    test_res = client.post("/api/v1/alerts/telegram/test", json={"chat_id": "123456789"})
-    assert test_res.status_code == 200
-    test_data = test_res.json()
-    assert test_data["status"] in ["simulated_success", "success"]
+def test_alert_endpoints_require_sign_in(client: TestClient):
+    """Alert sending, subscribing, triggering and logs are closed to anonymous callers."""
+    assert client.post("/api/v1/alerts/telegram/test", json={"chat_id": "123456789"}).status_code == 401
+    assert client.post(
+        "/api/v1/inplay/fouls/subscribe", json={"chat_id": "987654321", "foul_threshold": 3}
+    ).status_code == 401
+    assert client.post("/api/v1/inplay/fouls/trigger?player_name=Kai%20Havertz").status_code == 401
+    assert client.get("/api/v1/alerts/logs").status_code == 401
 
-    # Subscribe to foul alerts
-    sub_res = client.post("/api/v1/inplay/fouls/subscribe", json={
-        "chat_id": "987654321",
-        "foul_threshold": 3,
-        "player_name": "Kai Havertz"
-    })
+
+def test_telegram_alert_and_inplay_subscribe(client: TestClient, monkeypatch):
+    """Signed-in users can test, subscribe and trigger; client-supplied bot tokens are ignored."""
+    user = register_user(client)
+    sent = []
+
+    def fake_send(chat_id, message, bot_token=None):
+        sent.append({"chat_id": chat_id, "message": message, "bot_token": bot_token})
+        return {"alert_id": "a1", "status": "simulated_success", "timestamp": "2026-12-06T00:00:00Z"}
+
+    monkeypatch.setattr("backend.main.send_telegram_alert", fake_send)
+    test_res = client.post(
+        "/api/v1/alerts/telegram/test",
+        json={"chat_id": "123456789", "bot_token": "attacker-token", "message": "spam"},
+        headers=user["headers"],
+    )
+    assert test_res.status_code == 200
+    assert sent[-1]["bot_token"] is None
+    assert "spam" not in sent[-1]["message"]
+
+    sub_res = client.post(
+        "/api/v1/inplay/fouls/subscribe",
+        json={"chat_id": "987654321", "foul_threshold": 3, "player_name": "Kai Havertz"},
+        headers=user["headers"],
+    )
     assert sub_res.status_code == 200
     sub_data = sub_res.json()
     assert sub_data["status"] == "subscribed"
     assert sub_data["foul_threshold"] == 3
 
-    # Trigger live foul event
-    trig_res = client.post("/api/v1/inplay/fouls/trigger?player_name=Kai%20Havertz&club=Arsenal&fouls=3&minute=64")
+    trig_res = client.post(
+        "/api/v1/inplay/fouls/trigger?player_name=Kai%20Havertz&club=Arsenal&fouls=3&minute=64",
+        headers=user["headers"],
+    )
     assert trig_res.status_code == 200
     trig_data = trig_res.json()
     assert trig_data["status"] == "evaluated"
+    assert trig_data["scope"] == "own_subscriptions"
     assert trig_data["alerts_dispatched"] >= 1
+
+
+def test_invalid_telegram_chat_id_rejected(client: TestClient):
+    user = register_user(client)
+    res = client.post("/api/v1/alerts/telegram/test", json={"chat_id": "not a chat"}, headers=user["headers"])
+    assert res.status_code == 422
+
+
+def test_foul_trigger_only_reaches_own_subscriptions(client: TestClient):
+    """A user's simulated foul must not alert other users' chats; the admin key broadcasts."""
+    alice = register_user(client)
+    bob = register_user(client)
+    client.post(
+        "/api/v1/inplay/fouls/subscribe",
+        json={"chat_id": "111111111", "foul_threshold": 1, "player_name": "ANY_PLAYER"},
+        headers=alice["headers"],
+    )
+
+    bob_trigger = client.post(
+        "/api/v1/inplay/fouls/trigger?player_name=Declan%20Rice&fouls=5", headers=bob["headers"]
+    ).json()
+    assert all(d.get("chat_id") != "111111111" for d in bob_trigger["details"])
+
+    alice_trigger = client.post(
+        "/api/v1/inplay/fouls/trigger?player_name=Declan%20Rice&fouls=5", headers=alice["headers"]
+    ).json()
+    assert any(d.get("chat_id") == "111111111" for d in alice_trigger["details"])
+
+
+def test_admin_key_broadcasts_trigger(client: TestClient, monkeypatch):
+    monkeypatch.setenv("ADMIN_API_KEY", "test-admin-key")
+    user = register_user(client)
+    wrong = client.post(
+        "/api/v1/inplay/fouls/trigger?player_name=X&fouls=1",
+        headers={**user["headers"], "X-Admin-Key": "nope"},
+    ).json()
+    assert wrong["scope"] == "own_subscriptions"
+    admin = client.post(
+        "/api/v1/inplay/fouls/trigger?player_name=X&fouls=1",
+        headers={**user["headers"], "X-Admin-Key": "test-admin-key"},
+    ).json()
+    assert admin["scope"] == "all_subscribers"
+
+
+def test_alert_logs_scoped_to_owner(client: TestClient):
+    alice = register_user(client)
+    bob = register_user(client)
+    client.post(
+        "/api/v1/inplay/fouls/subscribe",
+        json={"chat_id": "222222222", "foul_threshold": 2},
+        headers=alice["headers"],
+    )
+    bob_logs = client.get("/api/v1/alerts/logs", headers=bob["headers"]).json()
+    assert all(s["chat_id"] != "222222222" for s in bob_logs["subscriptions"])
+    alice_logs = client.get("/api/v1/alerts/logs", headers=alice["headers"]).json()
+    assert any(s["chat_id"] == "222222222" for s in alice_logs["subscriptions"])
 
 
 def test_referee_strictness_calculation():
@@ -357,8 +457,10 @@ def test_inplay_foul_trigger_persists_in_matches(client: TestClient):
     target_player = stateful_match["players"][0]
     next_fouls = target_player["fouls"] + 1
 
+    user = register_user(client)
     res_trig = client.post(
-        f"/api/v1/inplay/fouls/trigger?player_name={target_player['name']}&club={target_player['club']}&fouls={next_fouls}&minute=74"
+        f"/api/v1/inplay/fouls/trigger?player_name={target_player['name']}&club={target_player['club']}&fouls={next_fouls}&minute=74",
+        headers=user["headers"],
     )
     assert res_trig.status_code == 200
 
@@ -403,44 +505,158 @@ def test_alerts_status_and_live_team_schedule(client: TestClient):
     assert "shots" in tdata["match_history"][0]
 
 
-def test_sqlite_auth_favorites_alerts_logs_and_club_form(client: TestClient):
-    """Verifies persistent SQLite auth session, starred favorites toggle, alert logs, and live club form."""
-    res_auth = client.post(
-        "/api/v1/auth/session",
-        json={"email": "qa.analyst@club.com", "name": "QA Analyst", "provider": "credentials"},
-    )
-    assert res_auth.status_code == 200
-    assert res_auth.json()["session"]["email"] == "qa.analyst@club.com"
+def test_register_login_me_and_favorites(client: TestClient):
+    """Password accounts, signed tokens, and per-user favorites persisted in SQLite."""
+    user = register_user(client)
 
-    res_get = client.get("/api/v1/auth/session?email=qa.analyst@club.com")
-    assert res_get.status_code == 200
-    assert res_get.json()["session"]["name"] == "QA Analyst"
+    me = client.get("/api/v1/auth/me", headers=user["headers"])
+    assert me.status_code == 200
+    assert me.json()["session"]["email"] == user["email"]
 
-    res_fav = client.post(
-        "/api/v1/favorites/toggle",
-        json={
-            "user_email": "qa.analyst@club.com",
-            "id": "player:bukayo-saka",
-            "name": "Bukayo Saka",
-            "type": "player",
-            "subtitle": "Arsenal • FW",
-            "href": "/player/bukayo-saka",
-        },
-    )
+    login = client.post("/api/v1/auth/login", json={"email": user["email"], "password": user["password"]})
+    assert login.status_code == 200
+    assert login.json()["token"]
+
+    fav_item = {
+        "id": "player:bukayo-saka",
+        "name": "Bukayo Saka",
+        "type": "player",
+        "subtitle": "Arsenal • FW",
+        "href": "/player/bukayo-saka",
+    }
+    res_fav = client.post("/api/v1/favorites/toggle", json=fav_item, headers=user["headers"])
     assert res_fav.status_code == 200
-    assert "favorites" in res_fav.json()
-
-    res_logs = client.get("/api/v1/alerts/logs?limit=10")
-    assert res_logs.status_code == 200
-    logs_data = res_logs.json()
-    assert "subscriptions" in logs_data
-    assert "dispatches" in logs_data
+    assert [f["id"] for f in res_fav.json()["favorites"]] == ["player:bukayo-saka"]
 
     res_form = client.get("/api/v1/live/club-form?home=Arsenal&away=Chelsea")
     assert res_form.status_code == 200
     form_data = res_form.json()
     assert "source" in form_data
     assert "recommended" in form_data
+
+
+def test_auth_rejects_bad_credentials_and_tokens(client: TestClient):
+    user = register_user(client)
+    bad = client.post("/api/v1/auth/login", json={"email": user["email"], "password": "wrong password"})
+    assert bad.status_code == 401
+    unknown = client.post("/api/v1/auth/login", json={"email": "nobody@example.com", "password": "whatever1"})
+    assert unknown.status_code == 401
+    assert bad.json()["detail"] == unknown.json()["detail"]
+
+    dup = client.post(
+        "/api/v1/auth/register", json={"email": user["email"], "password": "another password"}
+    )
+    assert dup.status_code == 409
+
+    short = client.post("/api/v1/auth/register", json={"email": "short@example.com", "password": "abc"})
+    assert short.status_code == 422
+
+    token = user["headers"]["Authorization"].split(" ", 1)[1]
+    body, sig = token.split(".")
+    tampered = {"Authorization": f"Bearer {body}.{sig[:-2]}xx"}
+    assert client.get("/api/v1/auth/me", headers=tampered).status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_old_open_session_endpoints_removed(client: TestClient):
+    """The email-only session endpoints let anyone read or overwrite any profile; they must be gone."""
+    assert client.get("/api/v1/auth/session?email=someone@example.com").status_code in (404, 405)
+    assert client.post(
+        "/api/v1/auth/session", json={"email": "someone@example.com", "name": "x", "provider": "credentials"}
+    ).status_code in (404, 405)
+
+
+def test_favorites_isolated_between_users(client: TestClient):
+    alice = register_user(client)
+    bob = register_user(client)
+    item = {"id": "team:chelsea", "name": "Chelsea FC", "type": "team", "subtitle": "PL", "href": "/team/chelsea"}
+    client.post("/api/v1/favorites/toggle", json=item, headers=alice["headers"])
+    assert client.get("/api/v1/favorites", headers=bob["headers"]).json()["favorites"] == []
+    assert client.get("/api/v1/favorites").status_code == 401
+    # A body-supplied user_email cannot redirect the write to someone else
+    client.post("/api/v1/favorites/toggle", json={**item, "user_email": alice["email"]}, headers=bob["headers"])
+    assert [f["id"] for f in client.get("/api/v1/favorites", headers=alice["headers"]).json()["favorites"]] == [
+        "team:chelsea"
+    ]
+
+
+def test_login_rate_limited(client: TestClient):
+    codes = [
+        client.post("/api/v1/auth/login", json={"email": "brute@example.com", "password": "guess1234"}).status_code
+        for _ in range(12)
+    ]
+    assert codes[:10] == [401] * 10
+    assert codes[-1] == 429
+
+
+def test_cors_allows_only_listed_origins(client: TestClient):
+    ok = client.options(
+        "/api/v1/health",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "GET"},
+    )
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    evil = client.options(
+        "/api/v1/health",
+        headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
+    )
+    assert evil.headers.get("access-control-allow-origin") is None
+    assert "access-control-allow-credentials" not in ok.headers
+
+
+def test_password_hashing_roundtrip():
+    from backend.services.auth import hash_password, verify_password
+
+    stored = hash_password("s3cret-pass")
+    assert stored.startswith("scrypt$")
+    assert verify_password("s3cret-pass", stored)
+    assert not verify_password("wrong", stored)
+    assert hash_password("s3cret-pass") != stored  # salted
+
+
+def test_outcome_signal_is_honest(client: TestClient):
+    """Pre-match leans quote held-out stats and the bookmaker comparison, with a disclaimer and no 'safe' wording."""
+    payload = {
+        "home_team": "Arsenal",
+        "away_team": "Ipswich Town",
+        "home_possession": 60.0,
+        "home_shots": 17,
+        "away_shots": 8,
+        "home_form_points": 12.0,
+        "away_form_points": 4.0,
+        "prediction_mode": "pre_match",
+    }
+    data = client.post("/api/v1/predict/match-outcome", json=payload).json()
+    sig = data["outcome_signal"]
+    assert sig is not None
+    assert "18+" in sig["disclaimer"] and "not betting advice" in sig["disclaimer"]
+    text = (sig["label"] + sig["advisory"]).lower()
+    assert "safe" not in text and "recommended" not in text
+    assert "betting_signal" not in data
+
+    backtest = client.get("/api/v1/predict/match-backtest").json()
+    assert data["model_info"]["model_beats_market"] == backtest["market_comparison"]["model_beats_market"]
+    if backtest["market_comparison"]["model_beats_market"] is False:
+        assert "not an edge over the market" in sig["advisory"]
+
+    inplay = client.post(
+        "/api/v1/predict/match-outcome",
+        json={**payload, "prediction_mode": "in_play", "home_goals": 1, "away_goals": 0, "match_minute": 70},
+    ).json()
+    assert inplay["outcome_signal"] is None
+
+
+def test_match_backtest_protocol(client: TestClient):
+    """Hyperparameters are chosen on a validation season that never overlaps the reported test seasons."""
+    bm = client.get("/api/v1/predict/match-backtest").json()
+    train, val, test = set(bm["train_seasons"]), set(bm["validation_seasons"]), set(bm["test_seasons"])
+    assert train and val and test
+    assert not (train & val) and not (train & test) and not (val & test)
+    assert max(train) < min(val) < min(test)
+    mc = bm["market_comparison"]
+    assert mc["matches"] > 0
+    assert mc["model_beats_market"] == (mc["model_log_loss"] < mc["market_log_loss"])
+    for tier in bm["confidence_tiers"].values():
+        assert 0 < tier["matches"] <= bm["test_matches"]
 
 
 def test_match_predictor_leakage_free_and_inplay_modes(client: TestClient):

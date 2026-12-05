@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import { Plus, ArrowRight, AlertCircle, User, X, Sparkles, TrendingUp, Shield } from "lucide-react";
@@ -132,6 +133,9 @@ export default function ComparisonPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink scroll-mt-[152px]" ref={comparisonRef}>
+      <DemoDataNotice>
+        Player statistics and market values on this page come from a generated sample dataset, not real player data, so the model results only demonstrate the method.
+      </DemoDataNotice>
       {/* ═══ Section Header ═══ */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
@@ -61,6 +62,10 @@ export default function OppositionAgainstPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
+      <DemoDataNotice>
+        Conceded-by-position and formation figures come from a generated sample dataset, not real match
+        event data.
+      </DemoDataNotice>
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

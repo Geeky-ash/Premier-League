@@ -5,6 +5,7 @@ import Link from "next/link";
 import { X, Sparkles, Swords, TrendingUp, CheckCircle2, ArrowUpRight, Sliders } from "lucide-react";
 import { fetchLiveMatchPreview, MatchPreviewResponse } from "@/lib/api";
 import { getGlobalClubCrest } from "@/lib/logos";
+import OutcomeSignalCard from "@/components/OutcomeSignalCard";
 
 interface Props {
   homeTeam: string | null;
@@ -168,7 +169,7 @@ export default function MatchPreviewModal({
                   </div>
                   {pred.fair_odds && (
                     <div className="text-right font-mono text-xs shrink-0">
-                      <div className="text-[10px] uppercase text-white/50">Fair Decimal Odds</div>
+                      <div className="text-[10px] uppercase text-white/50">Model-Implied Odds</div>
                       <div className="mt-0.5 text-white font-bold">
                         1: {pred.fair_odds["Home Win"]} • X: {pred.fair_odds["Draw"]} • 2: {pred.fair_odds["Away Win"]}
                       </div>
@@ -189,6 +190,11 @@ export default function MatchPreviewModal({
                     <div className="bg-cohere-action-blue h-full transition-all" style={{ width: `${pAway}%` }} />
                   </div>
                 </div>
+
+                {/* Model lean with held-out track record and bookmaker comparison */}
+                {pred.outcome_signal && (
+                  <OutcomeSignalCard signal={pred.outcome_signal} modelInfo={pred.model_info} compact />
+                )}
               </div>
 
               {/* Section 1: Why This Team Will Win */}

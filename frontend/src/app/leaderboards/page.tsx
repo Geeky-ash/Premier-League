@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
@@ -136,6 +137,10 @@ export default function SeasonLeaderboardsPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
+      <DemoDataNotice>
+        Leaderboard figures and per-match prop histories come from a generated sample dataset, not real
+        season statistics.
+      </DemoDataNotice>
       {/* Header */}
       <div>
         <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">

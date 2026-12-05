@@ -1,6 +1,6 @@
 # PlayerStats Enterprise — AI Football Intelligence & Predictive Platform ⚽📊
 
-A production-grade, full-stack football intelligence and calibrated predictive analytics platform engineered with the **Google Stitch / Cohere 2026 Enterprise Web System** (`Next.js 14 App Router`) and a high-performance **FastAPI** machine learning microservice.
+A production-grade, full-stack football intelligence and predictive analytics platform engineered with the **Google Stitch / Cohere 2026 Enterprise Web System** (`Next.js 14 App Router`) and a high-performance **FastAPI** machine learning microservice.
 
 ---
 
@@ -18,7 +18,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 | Dugout Tablet Tactical View (`/dugout`) | Substitution Timeline Simulation (`/simulation`) |
 | :---: | :---: |
 | ![Dugout View](screenshots/new_ui/05_dugout_tactical.png) | ![Substitution Simulation](screenshots/new_ui/07_substitution_simulation.png) |
-| *Stitch Screen 07: Touchline touchscreen view with 22-man player trajectory vectors and defensive line controls* | *Stitch Screen 08: Monte Carlo substitution engine with projected $\Delta\text{xG}$ delta calculations* |
+| *Stitch Screen 07: Touchline touchscreen view with 22-man player trajectory vectors and defensive line controls* | *Stitch Screen 08: Heuristic substitution impact estimate with projected $\Delta\text{xG}$ delta calculations* |
 
 | Match Outcome Forecaster (`/match-predictor`) | Tactical Scouting Studio (`/scouting-studio`) |
 | :---: | :---: |
@@ -40,7 +40,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 | Premier League Standings (`/league/premier-league`) | La Liga Standings & Verified Scorers (`/league/la-liga`) |
 | :---: | :---: |
 | ![Premier League](screenshots/new_ui/13_league_premier_league.png) | ![La Liga](screenshots/new_ui/14_league_la_liga.png) |
-| *Full 20-club table with live goal differentials, recent form pills, and top scorers* | *Authentic Primera División table strictly filtered with zero cross-league player leakage* |
+| *Full 20-club table with live goal differentials, recent form pills, and top scorers* | *Primera División table snapshot filtered with zero cross-league player leakage* |
 
 | Chelsea FC Club Record (`/team/chelsea`) | Bukayo Saka Player Profile (`/player/bukayo-saka`) |
 | :---: | :---: |
@@ -57,6 +57,26 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 | :---: |
 | ![Authentication Terminal](screenshots/new_ui/17_auth_terminal.png) |
 | *Stitch Screen 12: Standalone terminal with pitch grid watermarks, field coordinates, mode switcher pill, and SSO* |
+
+---
+
+## ⚠️ Data Provenance — Read This First
+
+Not every feature runs on real data. `GET /api/v1/health` returns the same table as `data_provenance`.
+
+| Feature | Data source |
+| :--- | :--- |
+| Match Outcome Predictor, Head-to-Head records | **Real** — Premier League results 2019/20 onward from [football-data.co.uk](https://www.football-data.co.uk/) |
+| Live scores, standings, lineups, news | **Real** — ESPN public endpoints and RSS feeds |
+| Players, transfer values, Transfer Predictor, Scouting Studio, Comparison | **Synthetic** — generated sample players (`data_ingestion/fetch_api_data.py`) |
+| Leaderboards, prop histories, Opposition analytics | **Synthetic** — generated from the sample players (`data_ingestion/clean_pipeline.py`) |
+| Substitution simulation | **Heuristic** — a fatigue formula that ignores which players are swapped |
+| League / team / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
+
+Pages that run on synthetic data or heuristics show a "Demo data" banner in the UI.
+
+### Match predictor: honest evaluation
+The real-data model (logistic regression + XGBoost ensemble) is evaluated with a chronological split: train on 2019/20–2023/24, choose hyperparameters and ensemble weights on 2024/25, then score the untouched 2025/26–2026/27 matches once. On that test set it is **less accurate than bookmaker closing odds** (latest run: 46.9% vs 49.4% accuracy; log-loss 1.033 vs 1.013 on 486 matches). The UI says so next to every pre-match lean, and nothing in this project is betting advice. 18+ — if gambling is affecting you, visit [BeGambleAware.org](https://www.begambleaware.org/).
 
 ---
 
@@ -81,9 +101,10 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 - **Pitch Tactical Watermark**: Hairline field coordinates (`COORD_X 0.00`, `SYS_GATEWAY // 2026`, `SEC_LEVEL: TIER-1`, `PITCH_DIM 105x68M`) on a subtle radial grid canvas.
 - **Analyst Access Card (`max-w-[440px]`)**:
   - Segmented Soft Stone pill switcher: Toggle between **Sign In** and **Create Account**.
-  - Work/Personal Email input (`analyst@club.com`) and password field with eye visibility toggle.
-  - 30-day session persistence toggle.
-  - One-click Google and GitHub SSO buttons under hairline divider.
+  - Email + password accounts: passwords are hashed with scrypt; the backend issues HMAC-signed bearer tokens (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`).
+  - Optional 30-day session ("Keep me signed in"); otherwise sessions last 12 hours.
+  - Favorites sync and in-play alert rules require a signed-in user and are scoped to that user.
+  - Google/GitHub sign-in and password reset are not implemented.
   - Available as both a dedicated page (`/auth`, `/login`) and an inline popup modal (`AuthModal.tsx`).
 
 ---
@@ -92,11 +113,11 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 
 #### Transfer Value Predictor (`/transfer-predictor`)
 - **Engine**: Regularized Scikit-learn Linear Regression pipeline with `StandardScaler` and `OneHotEncoder`.
-- **Benchmarks**: Strict validation gates ($R^2 \ge 0.60$, $\text{MAE} \le €15.2\text{M}$).
+- **Benchmarks**: Validation gates ($R^2 \ge 0.60$, $\text{MAE} \le €15.2\text{M}$). These are measured on the synthetic sample players, so they show the pipeline works, not real-world valuation accuracy.
 - **Interactive Capabilities**: Searchable combobox across 25+ star presets (*Haaland, Saka, Palmer, Yamal, Mbappé, Bellingham*), Recharts valuation regression scatter plot, and client-side offline OLS fallback.
 
 #### Match Outcome Forecaster (`/match-predictor`)
-- **Engine**: Calibrated multi-class `XGBoost` classifier predicting Home Win, Draw, or Away Win probabilities.
+- **Engine**: Logistic regression + `XGBoost` ensemble trained on real Premier League results, predicting Home Win, Draw, or Away Win probabilities. See *Data Provenance* above for its held-out accuracy against bookmaker odds.
 - **Live Table Form Sync**: One-click **Sync Live Table Form** (`/api/v1/live/club-form`) populates real-time ESPN standings ranks, Points-Per-Game (PPG), and scaled Last-5 form points into prediction inputs.
 - **Visuals**: Embedded **11v11 Pitch Canvas** (`PitchCanvas.tsx`) displaying tactical lineups and passing lanes.
 
@@ -110,7 +131,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 ### 4. Specialized Tactical Workspaces
 - **Referee Tendency Dial (`/referees`)**: PGMOL Referee strictness index (1.0–10.0), 10-match rolling card history (🟨 / 🟥), and foul-to-card conversion rates via [`RefGauge.tsx`](file:///e:/Premier%20League/frontend/src/components/RefGauge.tsx).
 - **Dugout Tablet Tactical View (`/dugout`)**: Touch-optimized pitch layout with real-time positional markers and manager tactical instructions.
-- **Substitution Timeline Simulation (`/simulation`)**: Monte Carlo simulation of bench substitutions with live projected $\Delta\text{xG}$ impact via `POST /api/v1/simulation/tactical`.
+- **Substitution Timeline Simulation (`/simulation`)**: Heuristic fatigue-based estimate of a substitution's projected xG change via `POST /api/v1/simulation/tactical` (not a Monte Carlo simulation; it ignores which players are swapped).
 - **Goal Frame Shot Map (`GoalShotMap.tsx` on `/player/[id]`)**: Goalpost vectoring highlighting post-shot xG, woodwork strikes, and saved efforts.
 - **In-Play Disciplinary & Foul Alerts (`/inplay-fouls`)**: Live foul counter with configurable automated Telegram bot alert thresholds.
 - **Opposition / Conceded Analysis (`/opposition`)**: Defensive concession positional heatmaps and vulnerable pitch zones.
@@ -119,7 +140,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 ---
 
 ### 5. Multi-League Data Ingestion & Caching
-Authentic competition data and filtered leaderboards across 10 global tournaments:
+Competition data (hard-coded snapshots plus live ESPN standings) and leaderboards across 10 tournaments:
 - 🏴󠁧󠁢󠁥󠁮󠁧󠁿 **Premier League** (`PL`)
 - 🇪🇸 **La Liga** (`PD`)
 - 🇩🇪 **Bundesliga** (`BL1`)
@@ -180,7 +201,8 @@ Constructed around the **Cohere Enterprise Web System** design tokens:
 
 ### 2. Backend Setup (FastAPI Microservice)
 ```bash
-# Optional: configure real external tokens (.env is gitignored)
+# Configure secrets (.env is gitignored). Set AUTH_SECRET_KEY for anything beyond local dev,
+# otherwise sessions reset whenever the backend restarts. See .env.example for all options.
 cp .env.example .env
 
 # Install Python dependencies
@@ -217,7 +239,7 @@ docker compose up --build
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **48 / 48 passed (100% pass rate)** covering live/historical scoreboards, SQLite persistence (`/api/v1/auth/session`, `/api/v1/favorites/toggle`, `/api/v1/alerts/logs`), live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **63 / 63 passed** covering live/historical scoreboards, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash
@@ -286,7 +308,7 @@ npm --prefix frontend run build
 │   │   │   ├── opposition/         # Conceded Positional Heatmaps
 │   │   │   ├── leaderboards/       # Season Multi-Stat Leaders
 │   │   │   ├── inplay-fouls/       # Disciplinary & Real-Time Foul Webhooks
-│   │   │   ├── league/[slug]/      # Authentic League Overview & Standings
+│   │   │   ├── league/[slug]/      # League Overview & Standings
 │   │   │   ├── team/[slug]/        # Club Record & Form Logs
 │   │   │   └── player/[id]/        # Player Profile & Radar Scouting
 │   │   ├── components/
@@ -308,7 +330,7 @@ npm --prefix frontend run build
 ├── screenshots/
 │   └── new_ui/                     # 17 High-resolution screenshots of all New UI pages
 ├── stitch-export/                  # Complete HTML/CSS exports for 12 Google Stitch screens
-├── tests/                          # 42 automated Pytest verification tests
+├── tests/                          # 63 automated Pytest verification tests
 └── README.md
 ```
 

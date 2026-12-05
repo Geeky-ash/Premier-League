@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
@@ -145,6 +146,10 @@ export default function ScoutingStudioPage() {
 
   return (
     <div className="space-y-10 animate-fade-in font-body">
+      <DemoDataNotice>
+        Player statistics used for clustering and similarity come from a generated sample dataset, not real
+        player data, so archetypes and &quot;twins&quot; only demonstrate the method.
+      </DemoDataNotice>
       {/* ── Header ── */}
       <div className="space-y-2">
         <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-cohere-coral">

@@ -15,6 +15,7 @@ import {
 import { getClubCrest } from "@/lib/logos";
 import { motion } from "framer-motion";
 import PitchCanvas from "@/components/PitchCanvas";
+import OutcomeSignalCard from "@/components/OutcomeSignalCard";
 import {
   ShieldAlert,
   Flame,
@@ -209,7 +210,7 @@ export default function MatchPredictorPage() {
           Match Outcome Predictor
         </h2>
         <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-          Predict 3-way matchday outcomes calibrated using a multi-class XGBoost model trained on historical Premier League tactical data.
+          Predict 3-way matchday outcomes with a logistic-regression + XGBoost ensemble trained on real Premier League results since 2019/20, evaluated on held-out seasons against bookmaker closing odds.
         </p>
       </div>
 
@@ -621,7 +622,7 @@ export default function MatchPredictorPage() {
               </span>
               {prediction?.fair_odds && (
                 <span className="font-mono text-white/60">
-                  Fair Odds: {prediction.fair_odds["Home Win"]} / {prediction.fair_odds["Draw"]} / {prediction.fair_odds["Away Win"]}
+                  Model-implied odds: {prediction.fair_odds["Home Win"]} / {prediction.fair_odds["Draw"]} / {prediction.fair_odds["Away Win"]}
                 </span>
               )}
             </div>
@@ -639,10 +640,15 @@ export default function MatchPredictorPage() {
             )}
           </div>
 
+          {/* Model lean with held-out track record and bookmaker comparison */}
+          {prediction?.outcome_signal && (
+            <OutcomeSignalCard signal={prediction.outcome_signal} modelInfo={prediction.model_info} />
+          )}
+
           {/* Probability Bars */}
           <div className="cohere-card-white space-y-5">
             <div className="text-sm font-bold text-cohere-primary flex items-center gap-2">
-              <BarChart2 className="w-4 h-4 text-cohere-coral" /> Calibrated 3-Way Probability Matrix
+              <BarChart2 className="w-4 h-4 text-cohere-coral" /> 3-Way Probability Matrix
             </div>
 
             <div>

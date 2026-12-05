@@ -1,5 +1,6 @@
 "use client";
 
+import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import Image from "next/image";
 import {
@@ -686,6 +687,9 @@ export default function TransferPredictorPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
+      <DemoDataNotice>
+        Player statistics and market values on this page come from a generated sample dataset, not real player data, so the model results only demonstrate the method.
+      </DemoDataNotice>
       {/* ── Header ── */}
       <div>
         <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">

@@ -2,8 +2,32 @@
  * Typed API client for FastAPI Premier League ML Microservice.
  */
 
-const rawBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+import { authHeaders } from "./session";
+
+const rawBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
 const API_BASE = rawBase.endsWith("/api/v1") ? rawBase : `${rawBase.replace(/\/+$/, "")}/api/v1`;
+
+/** Error carrying the HTTP status and the backend's `detail` message when present. */
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function apiError(res: Response, fallback: string): Promise<ApiError> {
+  let detail = fallback;
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string") detail = body.detail;
+    else if (Array.isArray(body?.detail) && body.detail[0]?.msg) detail = body.detail[0].msg;
+  } catch {
+    // keep fallback
+  }
+  if (res.status === 401) detail = "Please sign in to use this feature.";
+  return new ApiError(res.status, detail);
+}
 
 export interface HealthStatus {
   status: string;
@@ -121,6 +145,42 @@ export interface MatchPredictResponse {
     yellows_per_game: number;
     strictness_index: number;
   };
+  outcome_signal?: MatchOutcomeSignal | null;
+  model_info?: MatchModelInfo | null;
+}
+
+export interface MatchOutcomeSignal {
+  tier: "STRONG_LEAN" | "LEAN" | "TOSS_UP";
+  label: string;
+  model_pick: string;
+  model_pick_prob: number;
+  double_chance_code: "1X" | "X2";
+  double_chance_label: string;
+  double_chance_prob: number;
+  double_chance_model_odds: number;
+  backtest_tier: {
+    threshold_pct: number;
+    matches: number;
+    coverage_pct: number;
+    win_rate_pct: number;
+    double_chance_pct: number;
+  } | null;
+  test_period: string | null;
+  model_beats_market: boolean | null;
+  advisory: string;
+  disclaimer: string;
+}
+
+export interface MatchModelInfo {
+  model_name: string | null;
+  real_matches_trained: number | null;
+  test_period: string | null;
+  test_matches: number | null;
+  test_accuracy_pct: number | null;
+  test_log_loss: number | null;
+  market_accuracy_pct: number | null;
+  market_log_loss: number | null;
+  model_beats_market: boolean | null;
 }
 
 export interface PlayerTwin {
@@ -265,6 +325,8 @@ export interface H2HResponse {
   avg_total_cards: number;
   btts_rate: number;
   top_player_props: H2HPlayerProp[];
+  data_source?: string;
+  data_note?: string | null;
 }
 
 /* ── Leaderboards ── */
@@ -411,21 +473,13 @@ export async function fetchInPlayMatches(): Promise<any[]> {
   return res.json();
 }
 
-export async function testTelegramAlert(
-  chatId: string,
-  message?: string,
-  botToken?: string
-): Promise<any> {
+export async function testTelegramAlert(chatId: string): Promise<any> {
   const res = await fetch(`${API_BASE}/alerts/telegram/test`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      message,
-      bot_token: botToken || undefined,
-    }),
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ chat_id: chatId }),
   });
-  if (!res.ok) throw new Error("Failed to send test alert");
+  if (!res.ok) throw await apiError(res, "Failed to send test alert");
   return res.json();
 }
 
@@ -437,10 +491,10 @@ export async function subscribeInPlayFouls(payload: {
 }): Promise<any> {
   const res = await fetch(`${API_BASE}/inplay/fouls/subscribe`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error("Failed to register foul subscription");
+  if (!res.ok) throw await apiError(res, "Failed to register foul subscription");
   return res.json();
 }
 
@@ -458,8 +512,11 @@ export async function triggerInPlayFoul(params: {
     minute: (params.minute || 65).toString(),
     match_str: params.match_str || "Arsenal vs Chelsea",
   });
-  const res = await fetch(`${API_BASE}/inplay/fouls/trigger?${query.toString()}`, { method: "POST" });
-  if (!res.ok) throw new Error("Failed to trigger foul event");
+  const res = await fetch(`${API_BASE}/inplay/fouls/trigger?${query.toString()}`, {
+    method: "POST",
+    headers: { ...authHeaders() },
+  });
+  if (!res.ok) throw await apiError(res, "Failed to trigger foul event");
   return res.json();
 }
 
@@ -910,32 +967,64 @@ export interface AlertsLogsResponse {
 }
 
 export async function fetchAlertsLogs(limit: number = 20): Promise<AlertsLogsResponse> {
-  const res = await fetch(`${API_BASE}/alerts/logs?limit=${limit}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch alerts logs");
+  const res = await fetch(`${API_BASE}/alerts/logs?limit=${limit}`, {
+    cache: "no-store",
+    headers: { ...authHeaders() },
+  });
+  if (!res.ok) throw await apiError(res, "Failed to fetch alerts logs");
   return res.json();
 }
 
-export async function syncAuthSession(session: {
-  email: string;
-  name: string;
-  provider: string;
-}): Promise<any> {
-  const res = await fetch(`${API_BASE}/auth/session`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(session),
-  });
-  return res.ok ? res.json() : null;
+export interface AuthResult {
+  status: string;
+  token: string;
+  expires_at: number;
+  session: { email: string; name: string; provider: "credentials"; signedInAt: string };
 }
 
-export async function syncFavoriteToggle(
-  userEmail: string,
-  item: { id: string; name: string; type: string; subtitle: string; href: string }
-): Promise<any> {
-  const res = await fetch(`${API_BASE}/favorites/toggle`, {
+export async function registerAccount(payload: {
+  email: string;
+  password: string;
+  name: string;
+  remember: boolean;
+}): Promise<AuthResult> {
+  const res = await fetch(`${API_BASE}/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_email: userEmail || "guest", ...item }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await apiError(res, "Could not create account");
+  return res.json();
+}
+
+export async function loginAccount(payload: {
+  email: string;
+  password: string;
+  remember: boolean;
+}): Promise<AuthResult> {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new ApiError(401, "Incorrect email or password");
+    throw await apiError(res, "Sign in failed");
+  }
+  return res.json();
+}
+
+export async function syncFavoriteToggle(item: {
+  id: string;
+  name: string;
+  type: string;
+  subtitle: string;
+  href: string;
+}): Promise<any> {
+  const res = await fetch(`${API_BASE}/favorites/toggle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(item),
   });
   return res.ok ? res.json() : null;
 }

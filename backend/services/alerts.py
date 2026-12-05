@@ -177,11 +177,13 @@ def register_foul_subscription(
     player_name: Optional[str] = None,
     match_id: Optional[str] = None,
     email: Optional[str] = None,
+    owner_email: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Subscribes a user/chat to foul alerts exceeding a threshold."""
     sub_id = f"sub_{uuid.uuid4().hex[:8]}"
     subscription = {
         "subscription_id": sub_id,
+        "owner_email": owner_email,
         "chat_id": chat_id,
         "email": email,
         "foul_threshold": threshold,
@@ -207,10 +209,15 @@ def evaluate_foul_incident(
     match_str: str,
     referee_name: str = "Anthony Taylor",
     dedup_prefix: Optional[str] = None,
+    owner_email: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Evaluates live fouls against all persisted active subscriptions and fires triggers."""
+    """Evaluates fouls against active subscriptions and fires triggers.
+
+    With `owner_email` set, only that user's subscriptions are considered (manual simulations);
+    without it every subscriber is evaluated (real live events from the background poller).
+    """
     dispatched = []
-    subs = get_all_subscriptions()
+    subs = get_all_subscriptions(owner_email=owner_email)
 
     for sub in subs:
         if not sub.get("active", True):
@@ -253,22 +260,26 @@ def evaluate_foul_incident(
     return dispatched
 
 
-def get_all_subscriptions() -> List[Dict[str, Any]]:
-    """Returns active alert subscriptions backed by SQLite + in-memory cache."""
+def get_all_subscriptions(owner_email: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Returns active alert subscriptions (optionally one owner's) backed by SQLite + in-memory cache."""
     try:
-        db_subs = db_list_subscriptions()
-        seen = {s["subscription_id"] for s in db_subs}
+        subs = db_list_subscriptions()
+        seen = {s["subscription_id"] for s in subs}
         for s in ACTIVE_FOUL_SUBSCRIPTIONS:
             if s["subscription_id"] not in seen:
-                db_subs.append(s)
-        return db_subs
+                subs.append(s)
     except Exception:
-        return ACTIVE_FOUL_SUBSCRIPTIONS
+        subs = list(ACTIVE_FOUL_SUBSCRIPTIONS)
+    if owner_email is not None:
+        owner = owner_email.strip().lower()
+        subs = [s for s in subs if (s.get("owner_email") or "").lower() == owner]
+    return subs
 
 
-def get_dispatch_history(limit: int = 50) -> List[Dict[str, Any]]:
-    """Returns recently dispatched alerts persisted in SQLite."""
+def get_dispatch_history(limit: int = 50, chat_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Returns recently dispatched alerts persisted in SQLite, optionally only for the given chats."""
     try:
-        return db_list_dispatches(limit=limit)
+        return db_list_dispatches(limit=limit, chat_ids=chat_ids)
     except Exception:
-        return ALERT_DISPATCH_LOG[-limit:]
+        log = ALERT_DISPATCH_LOG if chat_ids is None else [r for r in ALERT_DISPATCH_LOG if r.get("chat_id") in chat_ids]
+        return log[-limit:]
