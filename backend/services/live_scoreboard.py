@@ -1371,13 +1371,15 @@ def fetch_team_roster_leaders(
                 if not cname or cname.lower() in seen_names:
                     continue
                 pos = str(cp.get("position") or "MF")[:2].upper()
-                apps = int(cp.get("appearances") or 20)
+                # Real season totals (transfermarkt-datasets). The dataset has no shot or foul
+                # counts, so those stay 0 rather than being estimated.
+                apps = int(cp.get("appearances") or 0)
                 goals = int(cp.get("goals") or 0)
                 assists = int(cp.get("assists") or 0)
-                shots = int(cp.get("shots") or 0)
-                sot = int(cp.get("shots_on_target") or round(shots * 0.4))
-                fouls = int(cp.get("fouls_committed") or 12)
-                yc = int(cp.get("yellow_cards") or 2)
+                shots = 0
+                sot = 0
+                fouls = 0
+                yc = int(cp.get("yellow_cards") or 0)
                 form_score = _compute_player_form_score(pos, apps, goals, assists, shots, sot)
                 players.append({
                     "id": _slugify(cname),
@@ -1394,7 +1396,7 @@ def fetch_team_roster_leaders(
                     "fouls_committed": fouls,
                     "yellow_cards": yc,
                     "form_score": form_score,
-                    "source": "club_dataset",
+                    "source": "transfermarkt_dataset_2025_26",
                 })
                 seen_names.add(cname.lower())
 

@@ -1,6 +1,5 @@
 "use client";
 
-import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import Image from "next/image";
 import {
@@ -36,331 +35,8 @@ import {
   X,
 } from "lucide-react";
 
-interface StarPreset {
-  name: string;
-  club: string;
-  label: string;
-  position: string;
-  age: number;
-  minutes: number;
-  goals: number;
-  assists: number;
-  actualValue: number;
-}
-
-const STAR_PRESETS: StarPreset[] = [
-  // ── Featured Showcase Stars ──
-  {
-    name: "Erling Haaland",
-    club: "Manchester City",
-    label: "Haaland",
-    position: "FW",
-    age: 24,
-    minutes: 2560,
-    goals: 27,
-    assists: 5,
-    actualValue: 180,
-  },
-  {
-    name: "Bukayo Saka",
-    club: "Arsenal",
-    label: "Saka",
-    position: "FW",
-    age: 23,
-    minutes: 2930,
-    goals: 16,
-    assists: 12,
-    actualValue: 140,
-  },
-  {
-    name: "Cole Palmer",
-    club: "Chelsea",
-    label: "Palmer",
-    position: "MF",
-    age: 22,
-    minutes: 2820,
-    goals: 22,
-    assists: 11,
-    actualValue: 90,
-  },
-  {
-    name: "Lamine Yamal",
-    club: "FC Barcelona",
-    label: "Yamal",
-    position: "FW",
-    age: 19,
-    minutes: 2700,
-    goals: 12,
-    assists: 17,
-    actualValue: 150,
-  },
-  {
-    name: "Kylian Mbappé",
-    club: "Real Madrid",
-    label: "Mbappé",
-    position: "FW",
-    age: 27,
-    minutes: 2800,
-    goals: 28,
-    assists: 8,
-    actualValue: 180,
-  },
-  {
-    name: "Jude Bellingham",
-    club: "Real Madrid",
-    label: "Bellingham",
-    position: "MF",
-    age: 23,
-    minutes: 2750,
-    goals: 19,
-    assists: 10,
-    actualValue: 180,
-  },
-  // ── International Global Registry ──
-  {
-    name: "Vinícius Júnior",
-    club: "Real Madrid",
-    label: "Vini Jr",
-    position: "FW",
-    age: 26,
-    minutes: 2650,
-    goals: 22,
-    assists: 13,
-    actualValue: 180,
-  },
-  {
-    name: "Harry Kane",
-    club: "Bayern Munich",
-    label: "Kane",
-    position: "FW",
-    age: 33,
-    minutes: 2700,
-    goals: 32,
-    assists: 10,
-    actualValue: 100,
-  },
-  {
-    name: "Lionel Messi",
-    club: "Inter Miami",
-    label: "Messi",
-    position: "FW",
-    age: 39,
-    minutes: 2100,
-    goals: 20,
-    assists: 16,
-    actualValue: 30,
-  },
-  {
-    name: "Cristiano Ronaldo",
-    club: "Al Nassr",
-    label: "Ronaldo",
-    position: "FW",
-    age: 41,
-    minutes: 2300,
-    goals: 24,
-    assists: 5,
-    actualValue: 15,
-  },
-  {
-    name: "Mohamed Salah",
-    club: "Liverpool",
-    label: "Salah",
-    position: "FW",
-    age: 32,
-    minutes: 2840,
-    goals: 21,
-    assists: 13,
-    actualValue: 65,
-  },
-  {
-    name: "Declan Rice",
-    club: "Arsenal",
-    label: "Rice",
-    position: "MF",
-    age: 25,
-    minutes: 3220,
-    goals: 7,
-    assists: 8,
-    actualValue: 120,
-  },
-  {
-    name: "Alexander Isak",
-    club: "Newcastle United",
-    label: "Isak",
-    position: "FW",
-    age: 25,
-    minutes: 2260,
-    goals: 21,
-    assists: 2,
-    actualValue: 75,
-  },
-  {
-    name: "Pedri",
-    club: "FC Barcelona",
-    label: "Pedri",
-    position: "MF",
-    age: 23,
-    minutes: 2400,
-    goals: 8,
-    assists: 11,
-    actualValue: 90,
-  },
-  {
-    name: "Rodrygo",
-    club: "Real Madrid",
-    label: "Rodrygo",
-    position: "FW",
-    age: 25,
-    minutes: 2500,
-    goals: 15,
-    assists: 9,
-    actualValue: 100,
-  },
-  {
-    name: "Robert Lewandowski",
-    club: "FC Barcelona",
-    label: "Lewandowski",
-    position: "FW",
-    age: 38,
-    minutes: 2600,
-    goals: 25,
-    assists: 6,
-    actualValue: 25,
-  },
-  {
-    name: "Antoine Griezmann",
-    club: "Atlético Madrid",
-    label: "Griezmann",
-    position: "FW",
-    age: 35,
-    minutes: 2700,
-    goals: 18,
-    assists: 12,
-    actualValue: 25,
-  },
-  {
-    name: "Jamal Musiala",
-    club: "Bayern Munich",
-    label: "Musiala",
-    position: "MF",
-    age: 23,
-    minutes: 2600,
-    goals: 16,
-    assists: 12,
-    actualValue: 130,
-  },
-  {
-    name: "Florian Wirtz",
-    club: "Bayer Leverkusen",
-    label: "Wirtz",
-    position: "MF",
-    age: 23,
-    minutes: 2700,
-    goals: 17,
-    assists: 15,
-    actualValue: 130,
-  },
-  {
-    name: "Federico Valverde",
-    club: "Real Madrid",
-    label: "Valverde",
-    position: "MF",
-    age: 28,
-    minutes: 3000,
-    goals: 10,
-    assists: 8,
-    actualValue: 120,
-  },
-  {
-    name: "Xavi Simons",
-    club: "RB Leipzig",
-    label: "Simons",
-    position: "MF",
-    age: 23,
-    minutes: 2600,
-    goals: 11,
-    assists: 13,
-    actualValue: 80,
-  },
-  {
-    name: "Alphonso Davies",
-    club: "Bayern Munich",
-    label: "Davies",
-    position: "DF",
-    age: 25,
-    minutes: 2500,
-    goals: 4,
-    assists: 7,
-    actualValue: 60,
-  },
-  {
-    name: "Lautaro Martínez",
-    club: "Inter",
-    label: "Lautaro",
-    position: "FW",
-    age: 29,
-    minutes: 2700,
-    goals: 24,
-    assists: 7,
-    actualValue: 110,
-  },
-  {
-    name: "Victor Osimhen",
-    club: "Galatasaray",
-    label: "Osimhen",
-    position: "FW",
-    age: 27,
-    minutes: 2300,
-    goals: 20,
-    assists: 4,
-    actualValue: 80,
-  },
-  {
-    name: "Khvicha Kvaratskhelia",
-    club: "Napoli",
-    label: "Kvara",
-    position: "FW",
-    age: 25,
-    minutes: 2600,
-    goals: 14,
-    assists: 10,
-    actualValue: 85,
-  },
-];
-
-// Curated high-fidelity baseline points for scatter plot ensuring the chart is always populated
-const BASELINE_POINTS = [
-  { playerName: "Erling Haaland", club: "Manchester City", actualValue: 180, fittedValue: 122.3, position: "FW", age: 24, minutes: 2560, goals: 27, assists: 5 },
-  { playerName: "Bukayo Saka", club: "Arsenal", actualValue: 140, fittedValue: 97.3, position: "FW", age: 23, minutes: 2930, goals: 16, assists: 12 },
-  { playerName: "Rodri", club: "Manchester City", actualValue: 130, fittedValue: 88.5, position: "MF", age: 28, minutes: 2935, goals: 8, assists: 9 },
-  { playerName: "Declan Rice", club: "Arsenal", actualValue: 120, fittedValue: 79.4, position: "MF", age: 25, minutes: 3220, goals: 7, assists: 8 },
-  { playerName: "Martin Ødegaard", club: "Arsenal", actualValue: 110, fittedValue: 82.1, position: "MF", age: 25, minutes: 3010, goals: 8, assists: 10 },
-  { playerName: "Cole Palmer", club: "Chelsea", actualValue: 90, fittedValue: 94.6, position: "MF", age: 22, minutes: 2820, goals: 22, assists: 11 },
-  { playerName: "William Saliba", club: "Arsenal", actualValue: 80, fittedValue: 62.4, position: "DF", age: 23, minutes: 3420, goals: 2, assists: 1 },
-  { playerName: "Alexander Isak", club: "Newcastle United", actualValue: 75, fittedValue: 100.5, position: "FW", age: 25, minutes: 2260, goals: 21, assists: 2 },
-  { playerName: "Ollie Watkins", club: "Aston Villa", actualValue: 65, fittedValue: 98.1, position: "FW", age: 28, minutes: 3210, goals: 19, assists: 13 },
-  { playerName: "Bruno Fernandes", club: "Manchester United", actualValue: 65, fittedValue: 84.7, position: "MF", age: 30, minutes: 3120, goals: 10, assists: 8 },
-  { playerName: "Mohamed Salah", club: "Liverpool", actualValue: 65, fittedValue: 99.0, position: "FW", age: 32, minutes: 2840, goals: 21, assists: 13 },
-  { playerName: "Anthony Gordon", club: "Newcastle United", actualValue: 60, fittedValue: 80.2, position: "FW", age: 23, minutes: 2910, goals: 11, assists: 10 },
-  { playerName: "Jarrod Bowen", club: "West Ham", actualValue: 50, fittedValue: 84.3, position: "FW", age: 27, minutes: 3010, goals: 16, assists: 6 },
-  { playerName: "Son Heung-min", club: "Tottenham Hotspur", actualValue: 45, fittedValue: 83.3, position: "FW", age: 32, minutes: 2940, goals: 17, assists: 10 },
-  { playerName: "Matheus Cunha", club: "Wolves", actualValue: 45, fittedValue: 78.3, position: "FW", age: 25, minutes: 2420, goals: 12, assists: 7 },
-  { playerName: "Dominic Solanke", club: "Tottenham Hotspur", actualValue: 45, fittedValue: 81.6, position: "FW", age: 26, minutes: 3320, goals: 19, assists: 3 },
-  { playerName: "Eberechi Eze", club: "Crystal Palace", actualValue: 55, fittedValue: 74.2, position: "MF", age: 26, minutes: 2340, goals: 11, assists: 4 },
-  { playerName: "Lucas Paquetá", club: "West Ham", actualValue: 65, fittedValue: 68.9, position: "MF", age: 27, minutes: 2620, goals: 4, assists: 6 },
-  { playerName: "Gabriel Magalhães", club: "Arsenal", actualValue: 70, fittedValue: 58.3, position: "DF", age: 26, minutes: 3210, goals: 4, assists: 0 },
-  { playerName: "Trent Alexander-Arnold", club: "Liverpool", actualValue: 70, fittedValue: 72.1, position: "DF", age: 25, minutes: 2380, goals: 3, assists: 4 }
-];
-
-// Robust OLS / Ridge approximation fallback formula if backend is unreachable
-function calculateFallbackValuation(pos: string, a: number, m: number, g: number, ast: number): number {
-  const baseByPos: Record<string, number> = { FW: 25, MF: 20, DF: 15, GK: 12 };
-  const base = baseByPos[pos] || 18;
-  const ageFactor = a <= 23 ? 1.3 : a <= 26 ? 1.15 : a <= 29 ? 1.0 : a <= 31 ? 0.8 : 0.55;
-  const perf = (g * 2.8) + (ast * 1.8) + (m / 320);
-  const estimated = (base + perf) * ageFactor;
-  return Math.max(1.0, Math.round(estimated * 10) / 10);
-}
+/** Short display label for a preset chip: the surname, or the whole name if it is one word. */
+const shortLabel = (name: string) => name.split(" ").slice(-1)[0];
 
 export default function TransferPredictorPage() {
   const [isMounted, setIsMounted] = useState(false);
@@ -376,6 +52,7 @@ export default function TransferPredictorPage() {
   const [assists, setAssists] = useState(5);
 
   const [prediction, setPrediction] = useState<TransferPredictResponse | null>(null);
+  const [predictionError, setPredictionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [drawerPlayer, setDrawerPlayer] = useState<PlayerRecord | null>(null);
 
@@ -395,70 +72,32 @@ export default function TransferPredictorPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Six most valuable players of the real 2025/26 dataset, used as one-click presets
+  const featuredPlayers = useMemo(
+    () => [...players].sort((x, y) => y.market_value_eur_m - x.market_value_eur_m).slice(0, 6),
+    [players]
+  );
+
   const allSelectablePlayers = useMemo(() => {
-    const list: Array<{
-      name: string;
-      club: string;
-      position: string;
-      age: number;
-      value: number;
-      isStar?: boolean;
-    }> = [];
-
-    const seen = new Set<string>();
-
-    STAR_PRESETS.forEach((s) => {
-      seen.add(s.name.toLowerCase());
-      list.push({
-        name: s.name,
-        club: s.club,
-        position: s.position,
-        age: s.age,
-        value: s.actualValue,
-        isStar: true,
-      });
-    });
-
-    players.forEach((p) => {
-      if (!seen.has(p.name.toLowerCase())) {
-        seen.add(p.name.toLowerCase());
-        list.push({
-          name: p.name,
-          club: p.club,
-          position: p.position,
-          age: p.age,
-          value: p.market_value_eur_m,
-        });
-      }
-    });
-
-    return list;
-  }, [players]);
+    const featured = new Set(featuredPlayers.map((p) => p.player_id));
+    return [...players]
+      .sort((x, y) => y.market_value_eur_m - x.market_value_eur_m)
+      .map((p) => ({
+        name: p.name,
+        club: p.club,
+        position: p.position,
+        age: p.age,
+        value: p.market_value_eur_m,
+        isStar: featured.has(p.player_id),
+      }));
+  }, [players, featuredPlayers]);
 
   const filteredSelectablePlayers = useMemo(() => {
     if (!comboboxSearch.trim()) return allSelectablePlayers;
     const q = comboboxSearch.trim().toLowerCase();
-    const aliasMap: Record<string, string> = {
-      "vini": "vinícius",
-      "vini jr": "vinícius",
-      "mbappe": "mbappé",
-      "valverde": "federico",
-      "simons": "xavi",
-      "davies": "alphonso",
-      "kane": "harry",
-      "messi": "lionel",
-      "ronaldo": "cristiano",
-      "cr7": "cristiano",
-      "kvara": "khvicha",
-      "kvaratskhelia": "khvicha",
-      "lautaro": "martínez",
-      "yamal": "lamine",
-    };
-    const mapped = aliasMap[q] || q;
     return allSelectablePlayers.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(mapped) ||
         p.club.toLowerCase().includes(q) ||
         p.position.toLowerCase().includes(q)
     );
@@ -486,27 +125,11 @@ export default function TransferPredictorPage() {
         } else {
           throw new Error("Invalid prediction payload");
         }
+        setPredictionError(null);
       } catch (err) {
-        // Compute robust client-side OLS formula fallback so valuation is never empty
-        const fallbackVal = calculateFallbackValuation(pos, a, m, g, ast);
-        setPrediction({
-          valuation_eur_m: fallbackVal,
-          age: a,
-          goals: g,
-          assists: ast,
-          minutes_played: m,
-          position: pos,
-          r2_score: 0.738,
-          mae_score: 15.23,
-          historical_trend: BASELINE_POINTS.map((b) => ({
-            name: b.playerName,
-            actual_value: b.actualValue,
-            fitted_value: b.fittedValue,
-            goals: b.goals,
-            assists: b.assists,
-            position: b.position,
-          })),
-        });
+        // No client-side estimate: a number without the model behind it would be made up.
+        setPrediction(null);
+        setPredictionError(err instanceof Error ? err.message : "Valuation service unavailable");
       } finally {
         setLoading(false);
       }
@@ -522,6 +145,11 @@ export default function TransferPredictorPage() {
         const haaland = data.find((p) => p.name === "Erling Haaland");
         if (haaland) {
           setActivePlayer(haaland);
+          setPosition(haaland.position);
+          setAge(haaland.age);
+          setMinutesPlayed(haaland.minutes_played);
+          setGoals(haaland.goals);
+          setAssists(haaland.assists);
         }
       })
       .catch(() => {});
@@ -549,46 +177,6 @@ export default function TransferPredictorPage() {
       return;
     }
 
-    // 1. Check in STAR_PRESETS
-    const star = STAR_PRESETS.find((s) => s.name === name);
-    if (star) {
-      setPosition(star.position);
-      setAge(star.age);
-      setMinutesPlayed(star.minutes);
-      setGoals(star.goals);
-      setAssists(star.assists);
-
-      // Check if full player record exists in players
-      const matchedPlayer = players.find((p) => p.name === star.name);
-      if (matchedPlayer) {
-        setActivePlayer(matchedPlayer);
-      } else {
-        setActivePlayer({
-          player_id: 1,
-          name: star.name,
-          club: star.club,
-          age: star.age,
-          position: star.position,
-          minutes_played: star.minutes,
-          goals: star.goals,
-          assists: star.assists,
-          shots: 80,
-          pass_completion: 82.0,
-          dribbles: 35,
-          tackles_interceptions: 20,
-          market_value_eur_m: star.actualValue,
-          expected_goals: star.goals * 0.95,
-          shots_on_target: Math.round(star.goals * 1.8),
-          fouls_committed: 15,
-          yellow_cards: 2,
-        });
-      }
-
-      // Immediately execute prediction
-      fetchPrediction(star.position, star.age, star.minutes, star.goals, star.assists);
-      return;
-    }
-
     // 2. Check in general players list
     const found = players.find((p) => p.name === name);
     if (found) {
@@ -602,41 +190,26 @@ export default function TransferPredictorPage() {
     }
   };
 
-  // Build scatter chart points from prediction historical_trend or fallback to baseline
-  const chartData = (
-    prediction?.historical_trend && prediction.historical_trend.length > 0
-      ? prediction.historical_trend.map((pt) => {
-          const matched = players.find((p) => p.name === pt.name);
-          return {
-            x: pt.actual_value,
-            y: pt.fitted_value,
-            playerName: pt.name,
-            club: matched?.club || "Premier League",
-            position: pt.position,
-            actualValue: pt.actual_value,
-            fittedValue: pt.fitted_value,
-            goals: pt.goals,
-            assists: pt.assists,
-          };
-        })
-      : BASELINE_POINTS.map((b) => ({
-          x: b.actualValue,
-          y: b.fittedValue,
-          playerName: b.playerName,
-          club: b.club,
-          position: b.position,
-          actualValue: b.actualValue,
-          fittedValue: b.fittedValue,
-          goals: b.goals,
-          assists: b.assists,
-        }))
-  );
+  // Scatter points: real market value vs the model's fit, for players at the selected position
+  const chartData = (prediction?.historical_trend || []).map((pt) => {
+    const matched = players.find((p) => p.name === pt.name);
+    return {
+      x: pt.actual_value,
+      y: pt.fitted_value,
+      playerName: pt.name,
+      club: matched?.club || "Premier League",
+      position: pt.position,
+      actualValue: pt.actual_value,
+      fittedValue: pt.fitted_value,
+      goals: pt.goals,
+      assists: pt.assists,
+    };
+  });
 
   // Active projection point on scatter plot
-  const activeValuation =
-    prediction?.valuation_eur_m ?? calculateFallbackValuation(position, age, minutesPlayed, goals, assists);
+  const activeValuation = prediction?.valuation_eur_m ?? null;
 
-  const userPoint = [
+  const userPoint = activeValuation === null ? [] : [
     {
       x: activePlayer ? activePlayer.market_value_eur_m : activeValuation,
       y: activeValuation,
@@ -655,13 +228,6 @@ export default function TransferPredictorPage() {
     const targetName = pt.playerName || pt.name;
     if (!targetName) return;
 
-    // Check Star Presets
-    const star = STAR_PRESETS.find((s) => s.name.toLowerCase() === targetName.toLowerCase());
-    if (star) {
-      handlePresetSelect(star.name);
-      return;
-    }
-
     // Check players array
     const found = players.find((p) => p.name.toLowerCase() === targetName.toLowerCase());
     if (found) {
@@ -670,26 +236,13 @@ export default function TransferPredictorPage() {
       return;
     }
 
-    // Check baseline dataset
-    const base = BASELINE_POINTS.find((b) => b.playerName.toLowerCase() === targetName.toLowerCase());
-    if (base) {
-      setSelectedPreset(base.playerName);
-      setPosition(base.position);
-      setAge(base.age);
-      setMinutesPlayed(base.minutes);
-      setGoals(base.goals);
-      setAssists(base.assists);
-      fetchPrediction(base.position, base.age, base.minutes, base.goals, base.assists);
-    }
   };
 
-  const displayValuation = `€${activeValuation.toFixed(1)}M`;
+  const displayValuation = activeValuation === null ? "—" : `€${activeValuation.toFixed(1)}M`;
+  const evaluation = prediction?.evaluation;
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
-      <DemoDataNotice>
-        Player statistics and market values on this page come from a generated sample dataset, not real player data, so the model results only demonstrate the method.
-      </DemoDataNotice>
       {/* ── Header ── */}
       <div>
         <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">
@@ -699,7 +252,9 @@ export default function TransferPredictorPage() {
           Transfer Value Predictor
         </h2>
         <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-          Forecast fair player market valuations (€M) using a regularized Ridge & OLS Regression pipeline trained on official Premier League metrics.
+          Estimates a player&apos;s end-of-season Transfermarkt market value (€M) from goals, assists, minutes, age and
+          position, using a ridge regression trained on real Premier League seasons 2019/20–2025/26
+          (transfermarkt-datasets, CC0). Club, contract and reputation are not inputs, so expect large errors.
         </p>
       </div>
 
@@ -707,22 +262,32 @@ export default function TransferPredictorPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="cohere-card-white">
           <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Model Engine</div>
-          <div className="text-lg font-bold text-cohere-coral mt-1">Ridge / OLS Pipeline</div>
-          <div className="text-xs text-cohere-slate mt-1">StandardScaler + OneHotEncoder</div>
+          <div className="text-lg font-bold text-cohere-coral mt-1">Ridge regression</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            Age spline, log counts, position, pairwise interactions · trained on{" "}
+            {evaluation?.train_seasons ? String(evaluation.train_seasons) : "earlier seasons"}
+          </div>
         </div>
         <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Holdout R² Score</div>
+          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Held-out R²</div>
           <div className="text-lg font-bold text-cohere-primary mt-1 font-mono">
-            R² = {prediction?.r2_score ? prediction.r2_score.toFixed(3) : "0.738"}
+            {prediction ? `R² = ${prediction.r2_score.toFixed(3)}` : "—"}
           </div>
-          <div className="text-xs text-cohere-slate mt-1">Benchmark Acceptance Gate ≥ 0.60</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            Unseen {evaluation?.test_seasons ? String(evaluation.test_seasons) : "test"} seasons · gate ≥ 0.35
+          </div>
         </div>
         <div className="cohere-card-white">
           <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Mean Absolute Error</div>
           <div className="text-lg font-bold text-cohere-coral mt-1 font-mono">
-            ± €{prediction?.mae_score ? prediction.mae_score.toFixed(1) : "15.2"}M
+            {prediction ? `± €${prediction.mae_score.toFixed(1)}M` : "—"}
           </div>
-          <div className="text-xs text-cohere-slate mt-1">Holdout Generalization Margin</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            Held-out mean absolute error
+            {typeof evaluation?.baseline_test_mae === "number"
+              ? ` (guessing the median: ±€${evaluation.baseline_test_mae.toFixed(1)}M)`
+              : ""}
+          </div>
         </div>
       </div>
 
@@ -731,12 +296,12 @@ export default function TransferPredictorPage() {
         <div className="text-xs font-bold text-cohere-slate uppercase tracking-wider mb-3 flex items-center justify-between font-mono">
           <span className="flex items-center gap-1.5">
             <Sparkles size={14} className="text-cohere-coral" />
-            Featured Star Presets (One-Click Benchmark)
+            Most Valuable Players, 2025/26 (One-Click Presets)
           </span>
           <span className="text-[11px] text-cohere-coral font-medium">Click any star to simulate</span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {STAR_PRESETS.slice(0, 6).map((star) => {
+          {featuredPlayers.map((star) => {
             const isSelected = selectedPreset === star.name;
             return (
               <button
@@ -770,7 +335,7 @@ export default function TransferPredictorPage() {
                   </div>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold truncate">{star.label}</div>
+                  <div className="text-xs font-bold truncate">{shortLabel(star.name)}</div>
                   <div className="text-[10px] text-cohere-muted truncate">{star.club.split(" ")[0]}</div>
                 </div>
               </button>
@@ -1119,6 +684,11 @@ export default function TransferPredictorPage() {
                 <div className="text-5xl text-cohere-coral mt-2 font-display font-medium tracking-tight">
                   {displayValuation}
                 </div>
+                {predictionError && (
+                  <div className="text-xs text-white/80 mt-2" role="alert">
+                    Valuation unavailable: {predictionError}
+                  </div>
+                )}
                 <div className="text-xs text-white/70 mt-2 flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-cohere-coral shrink-0" />
                   <span>
@@ -1180,7 +750,7 @@ export default function TransferPredictorPage() {
                 <TrendingUp className="w-4 h-4 text-cohere-coral" /> Actual vs Fitted Valuations
               </div>
               <span className="text-[11px] text-cohere-muted font-mono">
-                Click any dot to simulate that player
+                2025/26 players at this position (in-sample fit) · click a dot to load that player
               </span>
             </div>
 

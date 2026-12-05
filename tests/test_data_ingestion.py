@@ -20,14 +20,16 @@ from data_ingestion.clean_pipeline import (
 )
 from data_ingestion.fetch_api_data import (
     fetch_football_data,
-    generate_curated_fallback_data,
+    generate_synthetic_match_fallback,
     RAW_DATA_DIR,
 )
+from data_ingestion import fetch_real_players
+from data_ingestion.real_player_features import build_player_seasons
 
 
 @pytest.fixture
 def sample_raw_player_df() -> pd.DataFrame:
-    """Fixture providing raw player records with intentionally injected NaNs."""
+    """Fixture providing raw player records (real-source columns) with intentionally injected NaNs."""
     return pd.DataFrame([
         {
             "player_id": 101,
@@ -37,13 +39,10 @@ def sample_raw_player_df() -> pd.DataFrame:
             "position": "FW",
             "minutes_played": 2200,
             "appearances": 33,
+            "yellow_cards": 4,
+            "red_cards": 0,
             "goals": 7,
             "assists": 2,
-            "shots": 62,
-            "pass_completion": 78.4,
-            "dribbles": 45,
-            "tackles_interceptions": 16,
-            "aerial_duels_won": 12,
             "market_value_eur_m": 60.0,
         },
         {
@@ -54,13 +53,10 @@ def sample_raw_player_df() -> pd.DataFrame:
             "position": "MF",
             "minutes_played": 1950,
             "appearances": 24,
+            "yellow_cards": 6,
+            "red_cards": 0,
             "goals": 3,
             "assists": 1,
-            "shots": 22,
-            "pass_completion": 87.2,
-            "dribbles": 38,
-            "tackles_interceptions": 54,
-            "aerial_duels_won": 18,
             "market_value_eur_m": 50.0,
         },
         {
@@ -72,13 +68,10 @@ def sample_raw_player_df() -> pd.DataFrame:
             "position": "Forward",  # Non-standard position token
             "minutes_played": None,
             "appearances": 15,
+            "yellow_cards": None,
+            "red_cards": 0,
             "goals": None,
             "assists": 0,
-            "shots": np.nan,
-            "pass_completion": None,
-            "dribbles": 10,
-            "tackles_interceptions": 15,
-            "aerial_duels_won": 5,
             "market_value_eur_m": 15.0,
         },
     ])
@@ -150,11 +143,6 @@ def test_player_bounds_validations(sample_raw_player_df: pd.DataFrame) -> None:
     # 2. Age bounds [15, 45]
     assert (cleaned["age"] >= 15).all() and (cleaned["age"] <= 45).all(), "Invalid player age detected!"
 
-    # 3. Pass completion [0, 100]
-    assert (
-        (cleaned["pass_completion"] >= 0.0).all() and (cleaned["pass_completion"] <= 100.0).all()
-    ), "Pass completion percentage out of valid bounds!"
-
     # 4. Market value must be strictly positive
     assert (cleaned["market_value_eur_m"] > 0).all(), "Non-positive market value found!"
 
@@ -174,11 +162,8 @@ def test_player_bounds_rejection() -> None:
         "appearances": 5,
         "goals": 1,
         "assists": 0,
-        "shots": 2,
-        "pass_completion": 120.0,  # > 100%
-        "dribbles": 0,
-        "tackles_interceptions": 0,
-        "aerial_duels_won": 0,
+        "yellow_cards": 0,
+        "red_cards": 0,
         "market_value_eur_m": -5.0,  # Negative market value
     }])
 
@@ -204,38 +189,64 @@ def test_match_bounds_rejection() -> None:
 
 
 def test_end_to_end_pipeline_execution() -> None:
-    """Verifies that running the full cleaning pipeline produces zero-null datasets."""
+    """Running the full cleaning pipeline produces zero-null real player data and fixtures."""
     p_path, m_path = run_pipeline()
-
-    if p_path.exists():
-        players_df = pd.read_csv(p_path)
-    else:
-        players_df = clean_player_stats(
-            pd.DataFrame(json.load(open(RAW_DATA_DIR / "raw_players.json"))["players"])
-        )
-
-    if m_path.exists():
-        matches_df = pd.read_csv(m_path)
-    else:
-        matches_df = clean_match_fixtures(
-            pd.DataFrame(json.load(open(RAW_DATA_DIR / "raw_matches.json"))["matches"])
-        )
+    players_df = pd.read_csv(p_path, keep_default_na=False)
+    matches_df = pd.read_csv(m_path)
 
     assert players_df.isnull().sum().sum() == 0, "Processed players DataFrame has null values!"
     assert matches_df.isnull().sum().sum() == 0, "Processed matches DataFrame has null values!"
-    assert len(players_df) >= 20, "Players dataset has fewer records than expected."
+    assert len(players_df) >= 300, "Expected a full real Premier League season of players."
+    assert players_df["season_label"].nunique() == 1
     assert len(matches_df) >= 15, "Matches dataset has fewer records than expected."
+
+
+def test_real_player_tables_load_offline(monkeypatch) -> None:
+    """With the network down, cached real player tables are returned instead of raising."""
+    def offline(*_args, **_kwargs):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(fetch_real_players, "download_real_player_tables", offline)
+    tables = fetch_real_players.fetch_or_load_real_player_tables(force_refresh=True)
+    assert set(tables) == {"games", "appearances", "players", "valuations"}
+    assert len(tables["appearances"]) > 10000
+
+
+def test_real_player_tables_raise_without_cache(monkeypatch, tmp_path) -> None:
+    """No network and no cache is reported clearly, never answered with generated data."""
+    monkeypatch.setattr(
+        fetch_real_players,
+        "RAW_PATHS",
+        {name: tmp_path / f"{name}.csv" for name in fetch_real_players.RAW_PATHS},
+    )
+    monkeypatch.setattr(
+        fetch_real_players, "download_real_player_tables", lambda: (_ for _ in ()).throw(OSError("offline"))
+    )
+    with pytest.raises(RuntimeError, match="Real player data unavailable"):
+        fetch_real_players.fetch_or_load_real_player_tables(force_refresh=True)
+
+
+def test_player_seasons_totals_match_appearances() -> None:
+    """Season totals are exact sums of the recorded match appearances."""
+    tables = fetch_real_players.fetch_or_load_real_player_tables()
+    seasons = build_player_seasons(tables)
+    apps = tables["appearances"]
+    for _, row in seasons.sample(25, random_state=0).iterrows():
+        mine = apps[(apps["player_id"] == row["player_id"]) & (apps["season"] == row["season"])]
+        assert row["goals"] == mine["goals"].sum()
+        assert row["assists"] == mine["assists"].sum()
+        assert row["minutes_played"] == mine["minutes_played"].sum()
+        assert row["appearances"] == mine["game_id"].nunique()
 
 
 def test_fetch_fallback_offline() -> None:
     """Verifies that fetch_football_data safely falls back when endpoint is unreachable."""
-    generate_curated_fallback_data()
-    # Request invalid route with empty token, triggering fallback mechanism
+    generate_synthetic_match_fallback()
     data = fetch_football_data(
         endpoint="/non_existent_mock_route_12345",
         api_key="",
         max_retries=1,
-        fallback_cache_file="raw_players.json"
+        fallback_cache_file="raw_matches.json",
     )
     assert isinstance(data, dict)
-    assert "players" in data
+    assert "matches" in data

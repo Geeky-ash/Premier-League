@@ -1,6 +1,5 @@
 "use client";
 
-import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import { Plus, ArrowRight, AlertCircle, User, X, Sparkles, TrendingUp, Shield } from "lucide-react";
@@ -27,15 +26,16 @@ const CLUB_COLORS: Record<string, string> = {
   Ipswich: "#0044aa", Southampton: "#d71920",
 };
 
-/* ── Stat rows shown in comparison ── */
-const STAT_KEYS: { key: keyof PlayerRecord; label: string }[] = [
+/* ── Stat rows shown in comparison (real 2025/26 Premier League data) ── */
+const STAT_KEYS: { key: keyof PlayerRecord; label: string; lowerIsBetter?: boolean }[] = [
+  { key: "appearances", label: "Appearances" },
+  { key: "starts", label: "Starts" },
+  { key: "minutes_played", label: "Minutes Played" },
   { key: "goals", label: "Goals" },
   { key: "assists", label: "Assists" },
-  { key: "shots", label: "Shots" },
-  { key: "minutes_played", label: "Minutes Played" },
-  { key: "pass_completion", label: "Pass Completion %" },
-  { key: "dribbles", label: "Dribbles" },
-  { key: "tackles_interceptions", label: "Tackles & Interceptions" },
+  { key: "goals_per_90", label: "Goals per 90" },
+  { key: "assists_per_90", label: "Assists per 90" },
+  { key: "yellow_cards", label: "Yellow Cards", lowerIsBetter: true },
   { key: "market_value_eur_m", label: "Market Value (€M)" },
 ];
 
@@ -133,9 +133,6 @@ export default function ComparisonPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink scroll-mt-[152px]" ref={comparisonRef}>
-      <DemoDataNotice>
-        Player statistics and market values on this page come from a generated sample dataset, not real player data, so the model results only demonstrate the method.
-      </DemoDataNotice>
       {/* ═══ Section Header ═══ */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -144,7 +141,7 @@ export default function ComparisonPage() {
             Player Comparison Matrix
           </h2>
           <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-            Select two Premier League stars to compare official tracking metrics and ML AI projections side-by-side.
+            Compare two players&apos; real 2025/26 Premier League numbers and the model estimates side by side.
           </p>
         </div>
         {(playerA || playerB) && (
@@ -310,8 +307,9 @@ export default function ComparisonPage() {
       <div className="flex items-start gap-2.5 text-xs text-cohere-body-muted bg-cohere-pale-blue rounded-lg px-4 py-3 border border-cohere-hairline">
         <AlertCircle size={15} className="shrink-0 mt-0.5 text-cohere-action-blue" />
         <span>
-          ML transfer valuations, archetype cluster labels, and similarity twins are computed in real time by our FastAPI microservice.
-          Click any loaded player card above to inspect their full radar profile and statistical twin breakdown.
+          Stats and market values: transfermarkt-datasets (CC0), 2025/26 Premier League. The model valuation uses only
+          goals, assists, minutes, age and position, so it can miss a player&apos;s real value by a wide margin (see its
+          held-out error in the player dossier). Clusters cover outfield players with 900+ minutes.
         </span>
       </div>
 
@@ -348,11 +346,11 @@ export default function ComparisonPage() {
           </div>
 
           {/* Stat Rows */}
-          {STAT_KEYS.map(({ key, label }) => {
-            const valA = playerA[key] as number;
-            const valB = playerB[key] as number;
-            const aBetter = valA > valB;
-            const bBetter = valB > valA;
+          {STAT_KEYS.map(({ key, label, lowerIsBetter }) => {
+            const valA = (playerA[key] as number | undefined) ?? 0;
+            const valB = (playerB[key] as number | undefined) ?? 0;
+            const aBetter = lowerIsBetter ? valA < valB : valA > valB;
+            const bBetter = lowerIsBetter ? valB < valA : valB > valA;
             return (
               <div key={key} className="stat-row grid grid-cols-3 px-6 py-3 border-b border-cohere-hairline hover:bg-cohere-soft-stone/30 transition-colors items-center">
                 <div>
@@ -381,7 +379,7 @@ export default function ComparisonPage() {
             </div>
             <div className="text-xs text-cohere-primary text-center font-bold uppercase font-mono tracking-wider flex items-center justify-center gap-1.5">
               <Sparkles size={14} className="text-cohere-coral" />
-              <span>AI Predicted Valuation</span>
+              <span>Model Valuation</span>
             </div>
             <div className="text-right">
               {loadingB ? (
@@ -406,7 +404,7 @@ export default function ComparisonPage() {
             </div>
             <div className="text-xs text-cohere-primary text-center font-bold uppercase font-mono tracking-wider flex items-center justify-center gap-1.5">
               <TrendingUp size={14} className="text-cohere-action-blue" />
-              <span>Tactical Archetype</span>
+              <span>Scouting Cluster</span>
             </div>
             <div className="text-right">
               {loadingB ? (

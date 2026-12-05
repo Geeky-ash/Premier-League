@@ -32,6 +32,7 @@ interface Props {
 export default function PlayerDetailDrawer({ player, open, onClose, onCompareWith }: Props) {
   const [transferData, setTransferData] = useState<TransferPredictResponse | null>(null);
   const [scoutData, setScoutData] = useState<ScoutTwinResponse | null>(null);
+  const [scoutError, setScoutError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [starred, setStarred] = useState(false);
 
@@ -60,7 +61,13 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
             scoutPlayerTwin(player.name),
           ]);
           if (tRes.status === "fulfilled") setTransferData(tRes.value);
-          if (sRes.status === "fulfilled") setScoutData(sRes.value);
+          if (sRes.status === "fulfilled") {
+            setScoutData(sRes.value);
+            setScoutError(null);
+          } else {
+            setScoutData(null);
+            setScoutError(sRes.reason instanceof Error ? sRes.reason.message : null);
+          }
         } catch {}
         setLoading(false);
       };
@@ -166,16 +173,18 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
         <div className="p-6">
           <h3 className="text-xs font-mono font-bold uppercase tracking-widest text-cohere-slate mb-3 flex items-center justify-between">
             <span>Season Performance</span>
-            <span className="text-[10px] text-cohere-coral">Premier League 2024/25</span>
+            <span className="text-[10px] text-cohere-coral">
+              Premier League {player.season_label ?? "2025/26"}
+            </span>
           </h3>
           <div className="grid grid-cols-3 gap-3">
             {[
               { label: "Goals", value: player.goals, icon: Target },
               { label: "Assists", value: player.assists, icon: Crosshair },
               { label: "Minutes", value: player.minutes_played.toLocaleString(), icon: BarChart3 },
-              { label: "Shots", value: player.shots, icon: TrendingUp },
-              { label: "Pass %", value: `${player.pass_completion}%`, icon: Users },
-              { label: "Tackles", value: player.tackles_interceptions, icon: Users },
+              { label: "Apps (starts)", value: `${player.appearances ?? "–"} (${player.starts ?? "–"})`, icon: Users },
+              { label: "Yellow cards", value: player.yellow_cards ?? "–", icon: Users },
+              { label: "Market value", value: `€${player.market_value_eur_m}M`, icon: TrendingUp },
             ].map((s) => (
               <div key={s.label} className="p-3 text-center rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
                 <div className="text-lg font-mono font-bold text-cohere-primary">{s.value}</div>
@@ -193,26 +202,30 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
           <div className="agent-console-card p-5">
             {loading ? (
               <p className="text-xs font-mono text-white/70 text-center py-4 animate-pulse">
-                Evaluating Scikit-learn OLS pipeline...
+                Evaluating valuation model...
               </p>
             ) : transferData ? (
               <div className="text-center">
                 <div className="text-3xl font-display font-medium text-cohere-coral tracking-tight">
                   €{transferData.valuation_eur_m.toFixed(1)}M
                 </div>
-                <div className="text-[11px] font-mono text-white/70 mt-1 uppercase">Estimated Market Value</div>
+                <div className="text-[11px] font-mono text-white/70 mt-1 uppercase">
+                  Model estimate · Transfermarkt value €{player.market_value_eur_m}M
+                </div>
                 <div className="mt-4 grid grid-cols-2 gap-3 text-sm pt-3 border-t border-white/10 font-mono">
                   <div className="text-center">
                     <div className="text-sm font-bold text-white">
                       {(transferData.r2_score * 100).toFixed(0)}%
                     </div>
-                    <div className="text-[10px] text-white/60">Holdout R²</div>
+                    <div className="text-[10px] text-white/60">
+                      Held-out R² ({transferData.evaluation?.test_seasons ?? "test seasons"})
+                    </div>
                   </div>
                   <div className="text-center">
                     <div className="text-sm font-bold text-white">
                       ±€{transferData.mae_score.toFixed(1)}M
                     </div>
-                    <div className="text-[10px] text-white/60">MAE Margin</div>
+                    <div className="text-[10px] text-white/60">Held-out mean abs. error</div>
                   </div>
                 </div>
               </div>
@@ -227,11 +240,11 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
         {/* Top 5 Statistical Twins with Club Badges */}
         <div className="px-6 pb-8">
           <h3 className="text-xs font-mono font-bold uppercase tracking-widest text-cohere-slate mb-3">
-            Top 5 Statistical Twins (K-Means Similarity)
+            Closest players: goals, assists &amp; cards per 90
           </h3>
           {loading ? (
             <p className="text-xs font-mono text-cohere-muted text-center py-4 animate-pulse">
-              Computing Euclidean distances in PCA space...
+              Computing distances...
             </p>
           ) : scoutData && scoutData.top_twins.length > 0 ? (
             <div className="space-y-2">
@@ -277,7 +290,7 @@ export default function PlayerDetailDrawer({ player, open, onClose, onCompareWit
             </div>
           ) : (
             <p className="text-xs font-mono text-cohere-muted text-center py-4">
-              No similarity vectors found
+              {scoutError ?? "No similar players found"}
             </p>
           )}
         </div>

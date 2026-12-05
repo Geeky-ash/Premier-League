@@ -41,6 +41,7 @@ class TransferPredictResponse(BaseModel):
     r2_score: float
     mae_score: float
     historical_trend: List[HistoricalTrendPoint]
+    evaluation: Optional[Dict[str, Any]] = None
 
 
 # --- Match Outcome Predictor ---
@@ -80,13 +81,14 @@ class MatchPredictResponse(BaseModel):
 
 # --- Player Scouting System ---
 class ScoutTwinRequest(BaseModel):
+    """Either a player_name, or season totals for a custom profile (converted to per-90 rates)."""
+
     player_name: Optional[str] = Field(None, description="Exact or partial player name match")
-    goals: Optional[int] = Field(None, ge=0, le=50)
-    assists: Optional[int] = Field(None, ge=0, le=30)
-    pass_completion: Optional[float] = Field(None, ge=40.0, le=100.0)
-    shots: Optional[int] = Field(None, ge=0, le=150)
-    dribbles: Optional[int] = Field(None, ge=0, le=150)
-    tackles_interceptions: Optional[int] = Field(None, ge=0, le=200)
+    goals: Optional[int] = Field(None, ge=0, le=60)
+    assists: Optional[int] = Field(None, ge=0, le=40)
+    yellow_cards: Optional[int] = Field(None, ge=0, le=20)
+    red_cards: Optional[int] = Field(None, ge=0, le=5)
+    minutes_played: Optional[int] = Field(None, ge=900, le=3420, description="Season minutes (900+ for stable rates)")
 
 
 class PlayerTwin(BaseModel):
@@ -121,6 +123,9 @@ class ScoutTwinResponse(BaseModel):
     pca_coords: Dict[str, float]
     top_twins: List[PlayerTwin]
     all_cluster_points: List[ClusterMapPoint]
+    scouting_metrics: Optional[List[str]] = None
+    target_metrics: Optional[Dict[str, float]] = None
+    evaluation: Optional[Dict[str, Any]] = None
 
 
 # --- Fixtures Hub Schemas ---
@@ -206,11 +211,18 @@ class LeaderboardPlayer(BaseModel):
     per_90_value: float
     appearances: int
     minutes_played: int
+    goals: int = 0
+    assists: int = 0
+    yellow_cards: int = 0
+    red_cards: int = 0
+    market_value_eur_m: float = 0.0
 
 
 class LeaderboardsResponse(BaseModel):
     stat_category: str
     leaders: List[LeaderboardPlayer]
+    season: Optional[str] = None
+    data_source: Optional[str] = None
 
 
 # --- Alert System Schemas ---

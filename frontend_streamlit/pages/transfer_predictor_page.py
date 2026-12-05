@@ -90,20 +90,20 @@ def render_transfer_predictor_page() -> None:
     with col_kpi1:
         render_glass_card(
             "Model Architecture",
-            "<div style='font-size: 1.1rem; font-weight: 700; color: #00E5FF;'>Ridge / OLS Pipeline</div>"
-            "<div style='font-size: 0.8rem; color: #94A3B8;'>StandardScaler + OneHotEncoder</div>",
+            "<div style='font-size: 1.1rem; font-weight: 700; color: #00E5FF;'>Ridge regression</div>"
+            f"<div style='font-size: 0.8rem; color: #94A3B8;'>Trained on real seasons {metrics.get('train_seasons', '')}</div>",
             badge="ACTIVE",
         )
     with col_kpi2:
-        test_r2 = metrics.get("test_r2", 0.74)
+        test_r2 = metrics.get("test_r2", float("nan"))
         render_glass_card(
             "Evaluation Benchmark",
             f"<div style='font-size: 1.1rem; font-weight: 700; color: #00FF85;'>R² = {test_r2:.3f}</div>"
-            "<div style='font-size: 0.8rem; color: #94A3B8;'>Holdout Validation Variance</div>",
+            f"<div style='font-size: 0.8rem; color: #94A3B8;'>Held-out seasons {metrics.get('test_seasons', '')}</div>",
             badge="BENCHMARK",
         )
     with col_kpi3:
-        test_mae = metrics.get("test_mae", 15.2)
+        test_mae = metrics.get("test_mae", float("nan"))
         render_glass_card(
             "Mean Absolute Error",
             f"<div style='font-size: 1.1rem; font-weight: 700; color: #E90052;'>± €{test_mae:.2f}M</div>"

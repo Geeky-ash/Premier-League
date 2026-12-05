@@ -1,9 +1,9 @@
 """Automated Model Validation Test Suite (TESTING.md).
 
 Evaluates the serialized machine learning artifacts in models/saved/:
-1. Transfer Value Predictor: Mean Absolute Error (MAE) & R² score.
+1. Transfer Value Predictor: held-out MAE & R² on later real seasons (chronological split).
 2. Match Outcome Predictor: Confusion Matrix and test accuracy / macro F1.
-3. Player Scouting System: Silhouette Score (> 0.35) and cluster cohesion.
+3. Player Scouting System: silhouette on an unseen real season.
 4. Single-sample inference smoke tests to guarantee sub-100ms UI responsiveness.
 """
 
@@ -17,9 +17,12 @@ import pytest
 from sklearn.metrics import accuracy_score, confusion_matrix, mean_absolute_error, r2_score, silhouette_score
 
 from models.train_transfer_model import (
+    GATES as TRANSFER_GATES,
     MODEL_OUTPUT_PATH as TRANSFER_MODEL_PATH,
     predict_player_value,
     ALL_FEATURES as TRANSFER_FEATURES,
+    build_transfer_pipeline,
+    check_gates,
 )
 from models.train_match_model import (
     MODEL_OUTPUT_PATH as MATCH_MODEL_PATH,
@@ -27,13 +30,14 @@ from models.train_match_model import (
     MATCH_FEATURES,
 )
 from models.train_scouting_model import (
+    GATES as SCOUTING_GATES,
     MODEL_OUTPUT_PATH as SCOUTING_MODEL_PATH,
     find_similar_players,
     SCOUTING_METRICS,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CLEANED_PLAYERS_PATH = PROJECT_ROOT / "data" / "processed" / "cleaned_players.csv"
+PLAYER_SEASONS_PATH = PROJECT_ROOT / "data" / "processed" / "player_seasons.csv"
 CLEANED_MATCHES_PATH = PROJECT_ROOT / "data" / "processed" / "cleaned_matches.csv"
 
 
@@ -61,23 +65,31 @@ def test_transfer_model_artifact_exists_and_loads() -> None:
 
 
 def test_transfer_model_mae_and_r2_benchmarks() -> None:
-    """Evaluates Transfer Value model against TESTING.md gates (MAE < 20M, R2 >= 0.60)."""
+    """Held-out (later seasons) metrics in the bundle pass the real-data gates."""
     bundle = _get_transfer_bundle()
-    pipeline = bundle["pipeline"]
     metrics = bundle["metrics"]
 
-    # Verify serialized metrics satisfy benchmark gates
-    assert metrics["test_r2"] >= 0.60, f"Transfer R2 ({metrics['test_r2']:.3f}) below 0.60 threshold!"
-    assert metrics["test_mae"] <= 20.0, f"Transfer MAE ({metrics['test_mae']:.2f}) exceeds 20M gate!"
+    assert metrics["split"] == "chronological"
+    assert check_gates(metrics) == [], check_gates(metrics)
+    assert metrics["test_r2"] >= TRANSFER_GATES["min_test_r2"]
+    assert metrics["test_mae"] <= TRANSFER_GATES["max_test_mae"]
+    assert metrics["test_mae"] < metrics["baseline_test_mae"]
 
-    # Evaluate on full cleaned player dataset
-    df = pd.read_csv(CLEANED_PLAYERS_PATH)
-    preds = pipeline.predict(df[TRANSFER_FEATURES])
-    overall_mae = mean_absolute_error(df["market_value_eur_m"], preds)
-    overall_r2 = r2_score(df["market_value_eur_m"], preds)
 
-    assert overall_r2 >= 0.60, f"Overall R2 ({overall_r2:.3f}) below 0.60!"
-    assert overall_mae <= 20.0, f"Overall MAE ({overall_mae:.2f}) exceeds 20.0!"
+def test_transfer_holdout_metrics_reproduce() -> None:
+    """Refitting on the training seasons reproduces the stored held-out score (no test leakage)."""
+    bundle = _get_transfer_bundle()
+    metrics = bundle["metrics"]
+    df = pd.read_csv(PLAYER_SEASONS_PATH)
+    test_seasons = sorted(df["season"].unique())[-2:]
+    train = df[df["season"] < test_seasons[0]]
+    test = df[df["season"].isin(test_seasons)]
+    assert len(test) == metrics["test_rows"]
+
+    model = build_transfer_pipeline(metrics["model"]).fit(train[TRANSFER_FEATURES], train["market_value_eur_m"])
+    preds = np.maximum(model.predict(test[TRANSFER_FEATURES]), 1.0)
+    assert mean_absolute_error(test["market_value_eur_m"], preds) == pytest.approx(metrics["test_mae"], abs=0.01)
+    assert r2_score(test["market_value_eur_m"], preds) == pytest.approx(metrics["test_r2"], abs=0.001)
 
 
 def test_transfer_model_inference_smoke() -> None:
@@ -170,21 +182,19 @@ def test_scouting_model_artifact_exists_and_loads() -> None:
 
 
 def test_scouting_silhouette_score_benchmark() -> None:
-    """Asserts that KMeans cluster quality satisfies TESTING.md gate (Silhouette Score >= 0.35)."""
+    """Silhouette on the unseen latest season passes the real-data gate and reproduces."""
     bundle = joblib.load(SCOUTING_MODEL_PATH)
     metrics = bundle["metrics"]
-    sil_score = metrics["silhouette_score"]
+    assert metrics["split"] == "chronological"
+    assert metrics["silhouette_score"] >= SCOUTING_GATES["min_test_silhouette"]
 
-    assert sil_score >= 0.35, f"Silhouette Score ({sil_score:.3f}) below 0.35 threshold!"
-
-    scaler = bundle["scaler"]
-    kmeans = bundle["kmeans"]
-    metrics_cols = bundle["scouting_metrics"]
-    df = pd.read_csv(CLEANED_PLAYERS_PATH)
-
-    X_scaled = scaler.transform(df[metrics_cols].values)
-    recalculated_sil = silhouette_score(X_scaled, kmeans.predict(X_scaled))
-    assert recalculated_sil >= 0.35, f"Recalculated silhouette ({recalculated_sil:.3f}) below 0.35!"
+    df = bundle["annotated_df"]
+    assert df["season"].nunique() == 1  # only the held-out season is shown
+    X_scaled = bundle["scaler"].transform(df[bundle["scouting_metrics"]].values)
+    recalculated = silhouette_score(X_scaled, bundle["kmeans"].predict(X_scaled))
+    assert recalculated == pytest.approx(metrics["silhouette_score"], abs=1e-3)
+    assert (df["minutes_played"] >= bundle["min_minutes"]).all()
+    assert (df["position"] != "GK").all()
 
 
 def test_player_twin_similarity_search() -> None:

@@ -123,24 +123,24 @@ async def lifespan(app: FastAPI):
             retrain_fn()
             return joblib.load(path)
 
-    # 1. Load Processed Datasets
+    # 1. Load Processed Datasets (players are real: transfermarkt-datasets, 2025/26 season)
     players_csv = PROCESSED_DIR / "cleaned_players.csv"
     matches_csv = PROCESSED_DIR / "cleaned_matches.csv"
     if not players_csv.exists() or not matches_csv.exists():
         from data_ingestion.clean_pipeline import run_pipeline
         run_pipeline()
 
-    ml_artifacts["players_df"] = pd.read_csv(players_csv)
+    ml_artifacts["players_df"] = pd.read_csv(players_csv, keep_default_na=False)
     ml_artifacts["matches_df"] = pd.read_csv(matches_csv)
     logger.info("Loaded cleaned_players.csv (%s) & cleaned_matches.csv (%s)", ml_artifacts["players_df"].shape, ml_artifacts["matches_df"].shape)
 
-    # Load Prop Histories, Opposition Conceded, and Team Props
-    prop_hist_path = PROCESSED_DIR / "player_prop_histories.json"
-    if prop_hist_path.exists():
-        with open(prop_hist_path, "r", encoding="utf-8") as f:
-            ml_artifacts["prop_histories"] = json.load(f)
+    # Real per-match logs for the latest season, keyed by player_id
+    logs_path = PROCESSED_DIR / "player_match_logs.json"
+    if logs_path.exists():
+        with open(logs_path, "r", encoding="utf-8") as f:
+            ml_artifacts["match_logs"] = json.load(f)
     else:
-        ml_artifacts["prop_histories"] = {}
+        ml_artifacts["match_logs"] = {}
 
     opp_path = PROCESSED_DIR / "opposition_conceded.json"
     if opp_path.exists():
@@ -308,12 +308,13 @@ DATA_PROVENANCE: Dict[str, str] = {
     "match_predictor": "real: football-data.co.uk Premier League results 2019/20 onward",
     "head_to_head": "real: football-data.co.uk Premier League results 2019/20 onward",
     "live_scores_standings_news": "real: ESPN public endpoints and RSS feeds",
-    "players_transfer_values_scouting": "synthetic: generated sample players (data_ingestion/fetch_api_data.py)",
-    "leaderboards_prop_histories": "synthetic: generated from the sample players",
-    "opposition_conceded": "synthetic: generated (data_ingestion/clean_pipeline.py)",
+    "players_transfer_values_scouting": "real: transfermarkt-datasets (CC0) Premier League 2019/20-2025/26 appearances and market values",
+    "leaderboards_match_logs": "real: transfermarkt-datasets (CC0) 2025/26 per-match appearances",
+    "opposition_conceded": "real: transfermarkt-datasets (CC0) goals/assists by position and formation; football-data.co.uk shots and corners",
     "tactical_substitution_simulation": "heuristic: fatigue formula, independent of the players chosen",
     "league_team_player_profiles": "static: hard-coded snapshot in backend/services/global_football.py",
 }
+PLAYER_DATA_SOURCE = "transfermarkt-datasets (CC0)"
 
 
 @app.get("/api/v1/health", response_model=HealthResponse)
@@ -425,9 +426,10 @@ async def predict_transfer_value(req: TransferPredictRequest) -> TransferPredict
         assists=req.assists,
         minutes_played=req.minutes_played,
         position=req.position.upper().strip(),
-        r2_score=round(float(metrics.get("test_r2", 0.65)), 3),
-        mae_score=round(float(metrics.get("test_mae", 15.2)), 2),
+        r2_score=round(float(metrics.get("test_r2", 0.0)), 3),
+        mae_score=round(float(metrics.get("test_mae", 0.0)), 2),
         historical_trend=trend_points,
+        evaluation={k: v for k, v in metrics.items() if not isinstance(v, dict)},
     )
 
 
@@ -798,32 +800,41 @@ async def scout_player_twin(req: ScoutTwinRequest) -> ScoutTwinResponse:
     kmeans = bundle["kmeans"]
     scaler = bundle["scaler"]
     pca = bundle["pca"]
-    feature_names: List[str] = bundle.get("scouting_metrics") or bundle.get("feature_names") or ["goals", "assists", "shots", "pass_completion", "dribbles", "tackles_interceptions"]
-    archetypes: Dict[int, str] = bundle.get("cluster_archetypes") or bundle.get("archetypes") or {0: "Finishers & Goal Threats", 1: "Playmakers & Ball Progressors", 2: "Defensive Anchors & Ball Winners", 3: "Dynamic Box-to-Box Engines"}
-    df: pd.DataFrame = (bundle.get("annotated_df") if "annotated_df" in bundle else bundle["dataset"]).copy()
+    feature_names: List[str] = bundle["scouting_metrics"]
+    archetypes: Dict[int, str] = bundle["cluster_archetypes"]
+    min_minutes = int(bundle.get("min_minutes", 900))
+    df: pd.DataFrame = bundle["annotated_df"].copy()
 
     target_name = "Custom Player Target"
     club = "Custom Scouting Profile"
     position = "MF"
 
     if req.player_name:
-        match = df[df["name"].str.contains(req.player_name, case=False, na=False)]
-        if not match.empty:
-            p_record = match.iloc[0]
-            target_name = str(p_record["name"])
-            club = str(p_record["club"])
-            position = str(p_record["position"])
-            target_features = p_record[feature_names].values.reshape(1, -1)
-        else:
-            raise HTTPException(status_code=404, detail=f"Player '{req.player_name}' not found.")
+        match = df[df["name"].str.contains(req.player_name, case=False, na=False, regex=False)]
+        if match.empty:
+            players_df = ml_artifacts.get("players_df")
+            known = players_df is not None and players_df["name"].str.contains(
+                req.player_name, case=False, na=False, regex=False
+            ).any()
+            detail = (
+                f"'{req.player_name}' is not in the scouting pool (outfield players with {min_minutes}+ "
+                "Premier League minutes in the latest season)."
+                if known
+                else f"Player '{req.player_name}' not found."
+            )
+            raise HTTPException(status_code=404, detail=detail)
+        p_record = match.iloc[0]
+        target_name = str(p_record["name"])
+        club = str(p_record["club"])
+        position = str(p_record["position"])
+        target_features = p_record[feature_names].values.astype(float).reshape(1, -1)
     else:
+        minutes = float(req.minutes_played if req.minutes_played is not None else 2500)
+        per90 = 90.0 / minutes
         profile = {
-            "goals": req.goals if req.goals is not None else 10,
-            "assists": req.assists if req.assists is not None else 6,
-            "shots": req.shots if req.shots is not None else 45,
-            "pass_completion": req.pass_completion if req.pass_completion is not None else 82.5,
-            "dribbles": req.dribbles if req.dribbles is not None else 35,
-            "tackles_interceptions": req.tackles_interceptions if req.tackles_interceptions is not None else 40,
+            "goals_per_90": (req.goals if req.goals is not None else 5) * per90,
+            "assists_per_90": (req.assists if req.assists is not None else 3) * per90,
+            "cards_per_90": ((req.yellow_cards or 0) + 2 * (req.red_cards or 0)) * per90,
         }
         target_features = np.array([[profile[f] for f in feature_names]])
 
@@ -832,7 +843,7 @@ async def scout_player_twin(req: ScoutTwinRequest) -> ScoutTwinResponse:
     pca_2d = pca.transform(scaled_target)[0]
     pca_coord = {"x": round(float(pca_2d[0]), 2), "y": round(float(pca_2d[1]), 2)}
 
-    all_scaled = scaler.transform(df[feature_names])
+    all_scaled = scaler.transform(df[feature_names].values)
     distances = euclidean_distances(scaled_target, all_scaled)[0]
 
     twin_df = df.copy()
@@ -885,6 +896,9 @@ async def scout_player_twin(req: ScoutTwinRequest) -> ScoutTwinResponse:
         pca_coords=pca_coord,
         top_twins=twins,
         all_cluster_points=cluster_points,
+        scouting_metrics=feature_names,
+        target_metrics={f: round(float(v), 3) for f, v in zip(feature_names, target_features[0])},
+        evaluation={k: v for k, v in bundle.get("metrics", {}).items() if not isinstance(v, dict)},
     )
 
 
@@ -1119,103 +1133,70 @@ async def simulate_tactical_substitution(req: TacticalSubRequest):
 @app.get("/api/v1/players/stats/filtered")
 async def get_filtered_player_stats(
     sample_size: str = Query("season", description="last_5, last_10, last_20, season"),
-    min_minutes: int = Query(1, ge=1, le=90, description="Minimum minutes played"),
-    started_only: bool = Query(False, description="Filter for starting appearances only"),
+    min_minutes: int = Query(1, ge=1, le=90, description="Minimum minutes played in a match for it to count"),
+    started_only: bool = Query(False, description="Only count matches the player started"),
     venue: str = Query("all", description="home, away, all"),
-    competition: str = Query("PL", description="PL or all"),
+    competition: str = Query("PL", description="Only 'PL' is available"),
     club: Optional[str] = Query(None, description="Optional club filter"),
     position: Optional[str] = Query(None, description="Optional position filter (FW, MF, DF, GK)"),
 ):
-    """Filters player stats dynamically based on sample size, minutes threshold, starter status, and venue."""
-    players_df = ml_artifacts.get("players_df")
-    prop_hist = ml_artifacts.get("prop_histories", {})
+    """Player totals over a filtered slice of their real 2025/26 Premier League match logs.
 
+    Players with no match left after filtering are omitted.
+    """
+    players_df = ml_artifacts.get("players_df")
+    match_logs = ml_artifacts.get("match_logs", {})
     if players_df is None:
         raise HTTPException(status_code=500, detail="Player dataset not loaded")
+    if competition.upper() != "PL":
+        raise HTTPException(status_code=400, detail="Only Premier League ('PL') match logs are available.")
 
-    results = []
-
-    # Map sample_size to slice length
     slice_map = {"last_5": 5, "last_10": 10, "last_20": 20, "season": 38}
     max_games = slice_map.get(sample_size.lower(), 38)
 
+    results = []
     for _, p in players_df.iterrows():
-        p_name = p["name"]
-        p_club = p["club"]
-        p_pos = p["position"]
-
-        if club and club.lower() != p_club.lower():
+        if club and club.lower() != str(p["club"]).lower():
             continue
-        if position and position.upper() != p_pos.upper():
+        if position and position.upper() != str(p["position"]).upper():
             continue
 
-        logs = prop_hist.get(p_name, [])
-        # Apply filters
-        filtered_logs = []
-        for log in logs:
-            if log["minutes_played"] < min_minutes:
-                continue
-            if started_only and not log["started"]:
-                continue
-            if venue == "home" and log["venue"] != "H":
-                continue
-            if venue == "away" and log["venue"] != "A":
-                continue
-            filtered_logs.append(log)
+        logs = match_logs.get(str(int(p["player_id"])), [])
+        filtered_logs = [
+            log for log in logs
+            if log["minutes_played"] >= min_minutes
+            and (not started_only or log["started"])
+            and (venue == "all" or (venue == "home" and log["venue"] == "H") or (venue == "away" and log["venue"] == "A"))
+        ]
+        sample_logs = filtered_logs[-max_games:]
+        if not sample_logs:
+            continue
 
-        # Slice to requested sample size
-        sample_logs = filtered_logs[-max_games:] if filtered_logs else []
-        n_games = len(sample_logs)
-
-        if n_games == 0:
-            # Fallback to season aggregates if no filtered logs match
-            total_mins = int(p["minutes_played"])
-            total_shots = int(p["shots"])
-            total_sot = int(p.get("shots_on_target", round(total_shots * 0.4)))
-            total_tackles = int(p["tackles_interceptions"])
-            total_fouls = int(p.get("fouls_committed", round(total_tackles * 0.35)))
-            total_goals = int(p["goals"])
-            total_assists = int(p["assists"])
-            n_games = int(p.get("appearances", 25))
-        else:
-            total_mins = sum(l["minutes_played"] for l in sample_logs)
-            total_shots = sum(l["shots"] for l in sample_logs)
-            total_sot = sum(l["shots_on_target"] for l in sample_logs)
-            total_tackles = sum(l["tackles"] for l in sample_logs)
-            total_fouls = sum(l["fouls_committed"] for l in sample_logs)
-            total_goals = sum(l["goals"] for l in sample_logs)
-            total_assists = sum(l["assists"] for l in sample_logs)
-
-        mins_adj = max(90, total_mins)
-        p90 = 90.0 / mins_adj
-
+        total_mins = sum(l["minutes_played"] for l in sample_logs)
+        total_goals = sum(l["goals"] for l in sample_logs)
+        total_assists = sum(l["assists"] for l in sample_logs)
+        p90 = 90.0 / max(90, total_mins)
         results.append({
             "player_id": int(p["player_id"]),
-            "name": p_name,
-            "club": p_club,
-            "position": p_pos,
+            "name": p["name"],
+            "club": p["club"],
+            "position": p["position"],
             "age": int(p["age"]),
             "market_value_eur_m": float(p["market_value_eur_m"]),
             "sample_size": sample_size,
-            "matches_filtered": n_games,
+            "matches_filtered": len(sample_logs),
+            "starts": sum(1 for l in sample_logs if l["started"]),
             "minutes_played": total_mins,
             "goals": total_goals,
             "assists": total_assists,
-            "shots": total_shots,
-            "shots_on_target": total_sot,
-            "tackles": total_tackles,
-            "fouls_committed": total_fouls,
+            "yellow_cards": sum(1 for l in sample_logs if l["yellow_card"]),
+            "red_cards": sum(1 for l in sample_logs if l.get("red_card")),
             "goals_per_90": round(total_goals * p90, 2),
             "assists_per_90": round(total_assists * p90, 2),
-            "shots_per_90": round(total_shots * p90, 2),
-            "sot_per_90": round(total_sot * p90, 2),
-            "tackles_per_90": round(total_tackles * p90, 2),
-            "fouls_per_90": round(total_fouls * p90, 2),
             "logs_preview": sample_logs[-5:],
         })
 
-    # Sort by goals then valuation
-    results.sort(key=lambda x: (x["goals"], x["market_value_eur_m"]), reverse=True)
+    results.sort(key=lambda x: (x["goals"], x["assists"], x["market_value_eur_m"]), reverse=True)
     return {
         "filters_applied": {
             "sample_size": sample_size,
@@ -1226,6 +1207,8 @@ async def get_filtered_player_stats(
             "club": club,
             "position": position,
         },
+        "season": str(players_df["season_label"].iloc[0]) if "season_label" in players_df.columns and len(players_df) else None,
+        "data_source": PLAYER_DATA_SOURCE,
         "total_players_matched": len(results),
         "players": results,
     }
@@ -1236,17 +1219,22 @@ async def get_filtered_player_stats(
 # =====================================================================
 @app.get("/api/v1/opposition-against")
 async def get_opposition_against_stats(club: Optional[str] = Query(None, description="Optional club name")):
-    """Returns tactical opposition conceded vectors (shots, tackles, key passes by formation & position)."""
+    """What each club conceded in the latest real season: goals/assists by scorer position,
+    goals by opponent formation, and shots/corners conceded per game."""
     opp_data = ml_artifacts.get("opposition_conceded", {})
     if not opp_data:
-        from data_ingestion.clean_pipeline import build_opposition_conceded_metrics
-        opp_data = build_opposition_conceded_metrics()
-        ml_artifacts["opposition_conceded"] = opp_data
+        raise HTTPException(
+            status_code=503,
+            detail="Opposition profiles not built. Run `python -m data_ingestion.clean_pipeline`.",
+        )
 
     if club:
-        match_club = next((v for k, v in opp_data.items() if k.lower() == club.lower()), None)
+        from data_ingestion.fetch_real_matches import canonical_real_team
+
+        wanted = canonical_real_team(club)
+        match_club = next((v for k, v in opp_data.items() if canonical_real_team(k) == wanted), None)
         if not match_club:
-            raise HTTPException(status_code=404, detail=f"Club '{club}' not found.")
+            raise HTTPException(status_code=404, detail=f"Club '{club}' not found in the latest Premier League season.")
         return match_club
 
     return opp_data
@@ -1334,49 +1322,45 @@ async def get_h2h_snapshot(home_team: str, away_team: str):
 # =====================================================================
 # Feature Suite 5: Season Leaderboards Engine
 # =====================================================================
+LEADERBOARD_CATEGORIES: Dict[str, str] = {
+    "goals": "goals",
+    "assists": "assists",
+    "goal_contributions": "goal_contributions",
+    "minutes_played": "minutes_played",
+    "appearances": "appearances",
+    "yellow_cards": "yellow_cards",
+    "red_cards": "red_cards",
+    "market_value_eur_m": "market_value_eur_m",
+}
+
+
 @app.get("/api/v1/leaderboards", response_model=LeaderboardsResponse)
 async def get_season_leaderboards(
-    category: str = Query("goals", description="goals, assists, expected_goals, shots_on_target, tackles, interceptions, fouls_committed, yellow_cards, market_value_eur_m"),
+    category: str = Query("goals", description=", ".join(LEADERBOARD_CATEGORIES)),
     limit: int = Query(15, ge=5, le=50),
 ):
-    """Returns ranked season leaders across 8 statistical categories with per-90 metrics."""
+    """Ranked leaders of the latest real Premier League season (ties broken by fewer minutes)."""
     players_df = ml_artifacts.get("players_df")
     if players_df is None:
         raise HTTPException(status_code=500, detail="Player dataset not loaded")
 
+    cat = category.lower().strip()
+    if cat not in LEADERBOARD_CATEGORIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown category '{category}'. Available: {', '.join(LEADERBOARD_CATEGORIES)}.",
+        )
+
     df = players_df.copy()
-
-    # Column mapping
-    cat_lower = category.lower().strip()
-    col_map = {
-        "goals": "goals",
-        "assists": "assists",
-        "expected_goals": "expected_goals",
-        "xg": "expected_goals",
-        "shots_on_target": "shots_on_target",
-        "sot": "shots_on_target",
-        "tackles": "tackles_interceptions",
-        "interceptions": "tackles_interceptions",
-        "fouls_committed": "fouls_committed",
-        "fouls": "fouls_committed",
-        "yellow_cards": "yellow_cards",
-        "cards": "yellow_cards",
-        "market_value_eur_m": "market_value_eur_m",
-        "market_value": "market_value_eur_m",
-    }
-
-    stat_col = col_map.get(cat_lower, "goals")
-    if stat_col not in df.columns:
-        stat_col = "goals"
-
-    sorted_df = df.sort_values(by=stat_col, ascending=False).head(limit)
+    df["goal_contributions"] = df["goals"] + df["assists"]
+    stat_col = LEADERBOARD_CATEGORIES[cat]
+    sorted_df = df.sort_values(by=[stat_col, "minutes_played"], ascending=[False, True]).head(limit)
 
     leaders: List[LeaderboardPlayer] = []
     for rank_idx, (_, r) in enumerate(sorted_df.iterrows(), start=1):
-        mins = max(90, int(r.get("minutes_played", 1800)))
+        mins = int(r["minutes_played"])
         stat_val = float(r[stat_col])
-        p90 = round(stat_val * (90.0 / mins), 2)
-
+        per_90 = 0.0 if stat_col in ("market_value_eur_m", "minutes_played", "appearances") else round(stat_val * 90.0 / max(90, mins), 2)
         leaders.append(
             LeaderboardPlayer(
                 rank=rank_idx,
@@ -1385,17 +1369,24 @@ async def get_season_leaderboards(
                 club=str(r["club"]),
                 position=str(r["position"]),
                 age=int(r["age"]),
-                stat_name=category.upper().replace("_", " "),
+                stat_name=cat.upper().replace("_", " "),
                 stat_value=stat_val,
-                per_90_value=p90,
-                appearances=int(r.get("appearances", 25)),
+                per_90_value=per_90,
+                appearances=int(r["appearances"]),
                 minutes_played=mins,
+                goals=int(r["goals"]),
+                assists=int(r["assists"]),
+                yellow_cards=int(r["yellow_cards"]),
+                red_cards=int(r["red_cards"]),
+                market_value_eur_m=float(r["market_value_eur_m"]),
             )
         )
 
     return LeaderboardsResponse(
-        stat_category=category.upper().replace("_", " "),
+        stat_category=cat.upper().replace("_", " "),
         leaders=leaders,
+        season=str(df["season_label"].iloc[0]) if "season_label" in df.columns and len(df) else None,
+        data_source=PLAYER_DATA_SOURCE,
     )
 
 

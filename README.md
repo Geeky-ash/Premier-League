@@ -51,7 +51,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 | Opposition Conceded Analytics (`/opposition`) | Season Statistical Leaders (`/leaderboards`) |
 | :---: | :---: |
 | ![Opposition Analytics](screenshots/new_ui/10_opposition_analytics.png) | ![Leaderboards](screenshots/new_ui/11_leaderboards.png) |
-| *Defensive concession positional heatmaps and vulnerable pitch zones* | *Official ranked leaderboards across goals, assists, shots, and per-90 metrics* |
+| *Defensive concession positional heatmaps and vulnerable pitch zones* | *Ranked 2025/26 leaderboards across goals, assists, minutes, cards, and market value* |
 
 | Minimal Authentication Terminal (`/auth` & `/login`) |
 | :---: |
@@ -68,12 +68,34 @@ Not every feature runs on real data. `GET /api/v1/health` returns the same table
 | :--- | :--- |
 | Match Outcome Predictor, Head-to-Head records | **Real** — Premier League results 2019/20 onward from [football-data.co.uk](https://www.football-data.co.uk/) |
 | Live scores, standings, lineups, news | **Real** — ESPN public endpoints and RSS feeds |
-| Players, transfer values, Transfer Predictor, Scouting Studio, Comparison | **Synthetic** — generated sample players (`data_ingestion/fetch_api_data.py`) |
-| Leaderboards, prop histories, Opposition analytics | **Synthetic** — generated from the sample players (`data_ingestion/clean_pipeline.py`) |
+| Players, transfer values, Transfer Predictor, Scouting Studio, Comparison, Leaderboards, per-match player logs | **Real** — Premier League 2019/20–2025/26 appearances (minutes, goals, assists, cards, starts) and Transfermarkt market values from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (`data_ingestion/fetch_real_players.py`) |
+| Opposition analytics | **Real** — goals and assists conceded by the scorer's position and the opponent's formation (transfermarkt-datasets), plus shots and corners conceded (football-data.co.uk) |
 | Substitution simulation | **Heuristic** — a fatigue formula that ignores which players are swapped |
 | League / team / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
 
-Pages that run on synthetic data or heuristics show a "Demo data" banner in the UI.
+Pages that run on heuristics show a "Demo data" banner in the UI; today that is only the Substitution simulation.
+
+### Player data: source, licence and refresh
+
+| | |
+| :--- | :--- |
+| Source | [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets): `games`, `appearances`, `game_events`, `players`, `player_valuations` tables, filtered to the Premier League (`GB1`) from 2019/20 |
+| Licence | **CC0-1.0** (public domain dedication), so the data can be cached and redistributed in this repo. Market values are Transfermarkt's crowd estimates, not transfer fees |
+| Cached copy | `data/raw/real_pl_{games,appearances,players,valuations}.csv`; the app and tests run offline from these files |
+| Refresh cadence | Upstream published weekly, but its updates are paused (data ends with 2025/26; 2026/27 is not covered yet). Refresh by hand: `python -m data_ingestion.fetch_real_players` (force download), then `python -m data_ingestion.clean_pipeline` and `python -m models.pipeline_runner` |
+| Offline behaviour | Cache first; if a download fails the cached CSVs are used; with no cache and no network it raises an error. It never generates players |
+
+The source has no shots, passes, dribbles, tackles, aerial duels, fouls or xG per player, so features built on those (xG/shot props, prop histories, team prop totals, pass-completion and defensive-action stats, position-level shots/fouls conceded) were **removed** rather than kept synthetic. "Started" is derived from substitution events.
+
+### Player models: honest evaluation
+Both models are scored on later seasons they were not trained on:
+
+| Model | Split | Held-out result | Gate |
+| :--- | :--- | :--- | :--- |
+| Transfer value (Ridge, age spline + log counts + position, chosen over plain OLS on 2023/24) | train 2019/20–2023/24 (2,633 player-seasons), test 2024/25–2025/26 (1,065) | **MAE €10.3M, R² 0.47** (median error €6.4M); predicting the median scores MAE €15.8M | R² ≥ 0.35, MAE ≤ €13M, must beat the median baseline |
+| Scouting K-Means (k=4 chosen on 2024/25) | fit 2019/20–2024/25, score 2025/26 (316 outfield players with 900+ minutes) | **silhouette 0.34** | ≥ 0.25 |
+
+These are lower than the earlier synthetic numbers (R² ≥ 0.60, silhouette > 0.35): goals, assists, minutes, age and position explain only about half of a player's market value. The served transfer model is refit on all seasons after evaluation.
 
 ### Match predictor: honest evaluation
 The real-data model (logistic regression + XGBoost ensemble) is evaluated with a chronological split: train on 2019/20–2023/24, choose hyperparameters and ensemble weights on 2024/25, then score the untouched 2025/26–2026/27 matches once. On that test set it is **less accurate than bookmaker closing odds** (latest run: 46.9% vs 49.4% accuracy; log-loss 1.033 vs 1.013 on 486 matches). The UI says so next to every pre-match lean, and nothing in this project is betting advice. 18+ — if gambling is affecting you, visit [BeGambleAware.org](https://www.begambleaware.org/).
@@ -112,9 +134,9 @@ The real-data model (logistic regression + XGBoost ensemble) is evaluated with a
 ### 3. Machine Learning Core & Statistical Pipelines
 
 #### Transfer Value Predictor (`/transfer-predictor`)
-- **Engine**: Regularized Scikit-learn Linear Regression pipeline with `StandardScaler` and `OneHotEncoder`.
-- **Benchmarks**: Validation gates ($R^2 \ge 0.60$, $\text{MAE} \le €15.2\text{M}$). These are measured on the synthetic sample players, so they show the pipeline works, not real-world valuation accuracy.
-- **Interactive Capabilities**: Searchable combobox across 25+ star presets (*Haaland, Saka, Palmer, Yamal, Mbappé, Bellingham*), Recharts valuation regression scatter plot, and client-side offline OLS fallback.
+- **Engine**: Scikit-learn Ridge regression on goals, assists, minutes, age (spline) and position, trained on real Premier League player-seasons.
+- **Benchmarks**: Held-out MAE €10.3M, R² 0.47 on 2024/25–2025/26 (see *Data Provenance*).
+- **Interactive Capabilities**: Searchable combobox over the real 2025/26 squad, quick picks for the six highest-valued players, and a Recharts scatter of model vs Transfermarkt value. If the API is down the page shows an error instead of a made-up valuation.
 
 #### Match Outcome Forecaster (`/match-predictor`)
 - **Engine**: Logistic regression + `XGBoost` ensemble trained on real Premier League results, predicting Home Win, Draw, or Away Win probabilities. See *Data Provenance* above for its held-out accuracy against bookmaker odds.
@@ -122,9 +144,9 @@ The real-data model (logistic regression + XGBoost ensemble) is evaluated with a
 - **Visuals**: Embedded **11v11 Pitch Canvas** (`PitchCanvas.tsx`) displaying tactical lineups and passing lanes.
 
 #### Tactical Scouting Studio & Twin Matcher (`/scouting-studio`)
-- **Engine**: Unsupervised `K-Means` clustering ($k=4$) and 2D Principal Component Analysis (PCA).
-- **Archetypes**: *Elite Finisher*, *Playmaking Maestro*, *Engine Box-to-Box*, and *Defensive Anchor*.
-- **Similarity Search**: Euclidean vector distance scoring across standardized metrics to find top-5 statistical player twins.
+- **Engine**: Unsupervised `K-Means` clustering ($k=4$) on goals, assists and cards per 90 for outfield players with 900+ minutes, plus 2D PCA for the map.
+- **Archetypes**: Named from the fitted centroids: *Goal Threats*, *Creators*, *High Card Rate*, *Low Goal Involvement*. They describe output and discipline, not full playing style (the source has no passing or defensive data).
+- **Similarity Search**: Euclidean distance in standardized per-90 space to find the five closest 2025/26 players.
 
 ---
 
@@ -134,8 +156,8 @@ The real-data model (logistic regression + XGBoost ensemble) is evaluated with a
 - **Substitution Timeline Simulation (`/simulation`)**: Heuristic fatigue-based estimate of a substitution's projected xG change via `POST /api/v1/simulation/tactical` (not a Monte Carlo simulation; it ignores which players are swapped).
 - **Goal Frame Shot Map (`GoalShotMap.tsx` on `/player/[id]`)**: Goalpost vectoring highlighting post-shot xG, woodwork strikes, and saved efforts.
 - **In-Play Disciplinary & Foul Alerts (`/inplay-fouls`)**: Live foul counter with configurable automated Telegram bot alert thresholds.
-- **Opposition / Conceded Analysis (`/opposition`)**: Defensive concession positional heatmaps and vulnerable pitch zones.
-- **1v1 Comparison Matrix (`/comparison`)**: Multi-metric radar chart comparing any two players side-by-side.
+- **Opposition / Conceded Analysis (`/opposition`)**: Goals and assists each club conceded in 2025/26 by the scorer's position, split by the formation the opponent used, plus shots and corners conceded.
+- **1v1 Comparison Matrix (`/comparison`)**: Radar chart comparing two players' real 2025/26 goals, assists, minutes, cards and market value.
 
 ---
 

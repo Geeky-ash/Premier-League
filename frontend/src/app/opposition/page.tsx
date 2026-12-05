@@ -1,29 +1,28 @@
 "use client";
 
-import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
   Compass,
   Shield,
   Layers,
-  Crosshair,
-  TrendingDown,
   Info,
-  ChevronDown,
   Target,
 } from "lucide-react";
 import { fetchOppositionAgainst, fetchClubs, OppositionConcededTeam } from "@/lib/api";
 import { getClubCrest } from "@/lib/logos";
 
 const POSITIONS = ["ST", "LW", "RW", "CAM", "CM", "LB", "RB", "CB"];
-const FORMATIONS = ["4-3-3", "4-2-3-1", "3-5-2"];
+
+/** Goals + assists conceded per game to players in this role (real 2025/26 data). */
+const involvement = (s?: { goals_conceded_per_game: number; assists_conceded_per_game: number }) =>
+  s ? Number((s.goals_conceded_per_game + s.assists_conceded_per_game).toFixed(2)) : 0;
 
 export default function OppositionAgainstPage() {
   const [clubs, setClubs] = useState<string[]>([]);
   const [selectedClub, setSelectedClub] = useState<string>("Arsenal");
   const [teamData, setTeamData] = useState<OppositionConcededTeam | null>(null);
-  const [selectedFormation, setSelectedFormation] = useState<string>("4-3-3");
+  const [selectedFormation, setSelectedFormation] = useState<string>("");
   const [highlightedPos, setHighlightedPos] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -39,8 +38,11 @@ export default function OppositionAgainstPage() {
     if (!selectedClub) return;
     setLoading(true);
     fetchOppositionAgainst(selectedClub)
-      .then((res: any) => {
-        setTeamData(res);
+      .then((res) => {
+        const team = res as OppositionConcededTeam;
+        setTeamData(team);
+        const mostFaced = Object.entries(team.formations || {}).sort((a, b) => b[1].matches - a[1].matches)[0];
+        setSelectedFormation(mostFaced ? mostFaced[0] : "");
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -59,24 +61,28 @@ export default function OppositionAgainstPage() {
   };
 
   const currentPosStat = highlightedPos && teamData ? teamData.positions[highlightedPos] : null;
+  const formationsFaced = Object.entries(teamData?.formations || {})
+    .sort((a, b) => b[1].matches - a[1].matches)
+    .slice(0, 4);
+  const formationStat = teamData?.formations[selectedFormation];
+  const mostExposed = [...POSITIONS].sort(
+    (a, b) => involvement(teamData?.positions[b]) - involvement(teamData?.positions[a])
+  )[0];
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
-      <DemoDataNotice>
-        Conceded-by-position and formation figures come from a generated sample dataset, not real match
-        event data.
-      </DemoDataNotice>
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">
-            <Compass size={14} /> Tactical Profiler // Opposition Analysis
+            <Compass size={14} /> Opposition Analysis // Premier League {teamData?.season ?? "2025/26"}
           </div>
           <h2 className="text-3xl font-display font-medium text-cohere-primary tracking-tight mt-1 flex items-center gap-2">
             Opposition & Against Conceded Analytics
           </h2>
           <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-            Detect tactical vulnerabilities: analyze shots, tackles, and key passes conceded by opposition position & formation.
+            Real goals and assists each club conceded, by the scoring player&apos;s position and the formation the
+            opponent used, plus shots and corners conceded. Sources: transfermarkt-datasets (CC0), football-data.co.uk.
           </p>
         </div>
 
@@ -113,25 +119,37 @@ export default function OppositionAgainstPage() {
       {/* Defensive KPI Banner */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Defensive Resilience Rating</div>
+          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Defensive Rating</div>
           <div className="text-2xl font-bold font-mono text-cohere-coral mt-1">
             {teamData ? `${teamData.overall_defensive_rating} / 10.0` : "—"}
           </div>
-          <div className="text-xs text-cohere-slate mt-1">Lower conceded rate against league average</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            {teamData
+              ? `${teamData.goals_conceded_per_game} goals conceded per game over ${teamData.matches} matches (10 = league's fewest)`
+              : "Goals conceded per game, scaled across the league"}
+          </div>
         </div>
         <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Opponent Expected Shots Faced</div>
+          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Shots Conceded</div>
           <div className="text-2xl font-bold font-mono text-cohere-action-blue mt-1">
-            {teamData?.formations[selectedFormation]?.expected_shots_against || "12.4"} / game
+            {teamData?.shots_conceded_per_game !== undefined ? `${teamData.shots_conceded_per_game} / game` : "—"}
           </div>
-          <div className="text-xs text-cohere-slate mt-1">Against {selectedFormation} formation</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            {teamData?.shots_on_target_conceded_per_game !== undefined
+              ? `${teamData.shots_on_target_conceded_per_game} on target, ${teamData.corners_conceded_per_game} corners per game`
+              : "Not available for this club"}
+          </div>
         </div>
         <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Primary Vulnerability Zone</div>
+          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Most Exposed Position</div>
           <div className="text-2xl font-bold text-cohere-primary mt-1">
-            {teamData?.formations[selectedFormation]?.weak_zone || "Left Half-Space"}
+            {teamData ? pitchCoords[mostExposed]?.label : "—"}
           </div>
-          <div className="text-xs text-cohere-slate mt-1">Highest shot creation density conceded</div>
+          <div className="text-xs text-cohere-slate mt-1">
+            {teamData
+              ? `${involvement(teamData.positions[mostExposed])} goals + assists conceded per game to this role`
+              : "Most goals + assists conceded per game"}
+          </div>
         </div>
       </div>
 
@@ -142,11 +160,11 @@ export default function OppositionAgainstPage() {
           <div className="flex items-center justify-between">
             <div className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
               <Layers size={14} className="text-cohere-coral" />
-              <span>Tactical Formation & Positional Heatmap</span>
+              <span>Goals + Assists Conceded by Position</span>
             </div>
-            {/* Formation Pills */}
+            {/* Formation Pills: opponents' most-used formations */}
             <div className="flex gap-1.5 bg-white p-1 rounded-pill border border-cohere-hairline">
-              {FORMATIONS.map((fmt) => (
+              {formationsFaced.map(([fmt]) => (
                 <button
                   key={fmt}
                   type="button"
@@ -178,14 +196,14 @@ export default function OppositionAgainstPage() {
               const coords = pitchCoords[pos];
               if (!coords) return null;
               const posStat = teamData?.positions[pos];
-              const score = posStat?.vulnerability_score || 5.0;
+              const score = involvement(posStat);
               const isSelected = highlightedPos === pos;
 
-              // Color badge by vulnerability score
+              // Color badge by goals + assists conceded per game to this role
               const bgColor =
-                score >= 7.5
+                score >= 0.4
                   ? "bg-cohere-coral text-white"
-                  : score >= 5.5
+                  : score >= 0.15
                   ? "bg-white text-cohere-primary"
                   : "bg-cohere-pale-green text-cohere-deep-green";
 
@@ -198,7 +216,7 @@ export default function OppositionAgainstPage() {
                   className={`absolute -translate-x-1/2 -translate-y-1/2 transition-all group z-10 ${
                     isSelected ? "scale-125 ring-4 ring-white" : "hover:scale-110"
                   }`}
-                  title={`${coords.label}: ${score}/10 Vulnerability`}
+                  title={`${coords.label}: ${score} goals + assists conceded per game`}
                 >
                   <div
                     className={`w-10 h-10 rounded-full flex flex-col items-center justify-center font-bold font-mono text-xs shadow-md border border-white/40 transition-transform ${bgColor}`}
@@ -206,7 +224,7 @@ export default function OppositionAgainstPage() {
                     <span>{pos}</span>
                   </div>
                   <div className="text-[9px] font-mono font-bold text-white bg-cohere-primary/90 px-1 rounded mt-0.5 tracking-tight border border-white/20 whitespace-nowrap">
-                    {posStat ? `${posStat.shots_conceded_per_game} sh` : ""}
+                    {posStat ? `${score} G+A` : ""}
                   </div>
                 </button>
               );
@@ -214,16 +232,20 @@ export default function OppositionAgainstPage() {
           </div>
 
           <div className="flex items-center justify-between text-xs text-cohere-slate pt-1 font-mono">
-            <span>Click any position node to inspect tactical matchup levers</span>
+            <span>
+              {formationStat
+                ? `vs ${selectedFormation}: ${formationStat.goals_conceded_per_game} goals conceded per game (${formationStat.matches} matches)`
+                : "Click any position to see what this club conceded to it"}
+            </span>
             <div className="flex items-center gap-3 text-[11px]">
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-cohere-coral" /> High Vulnerability
+                <span className="w-2.5 h-2.5 rounded-full bg-cohere-coral" /> 0.4+ G+A / game
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-white border border-cohere-hairline" /> Moderate
+                <span className="w-2.5 h-2.5 rounded-full bg-white border border-cohere-hairline" /> 0.15–0.4
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-cohere-pale-green border border-cohere-deep-green/30" /> Solid Zone
+                <span className="w-2.5 h-2.5 rounded-full bg-cohere-pale-green border border-cohere-deep-green/30" /> under 0.15
               </span>
             </div>
           </div>
@@ -257,71 +279,41 @@ export default function OppositionAgainstPage() {
                 <div className="p-3.5 rounded-lg bg-cohere-soft-stone border border-cohere-hairline flex items-center justify-between">
                   <div>
                     <span className="text-[10px] font-mono text-cohere-muted uppercase font-bold">
-                      Zone Exploit Rating
+                      Goals + assists conceded
                     </span>
                     <div className="text-2xl font-bold font-mono text-cohere-coral">
-                      {currentPosStat.vulnerability_score} / 10.0
+                      {involvement(currentPosStat)} / game
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-xs font-bold text-cohere-primary">Target Matchup</span>
+                    <span className="text-xs font-bold text-cohere-primary">Season totals</span>
                     <div className="text-[11px] text-cohere-coral font-medium">
-                      Exploit against {selectedClub}&apos;s defense
+                      {currentPosStat.goals_conceded_total} goals, {currentPosStat.assists_conceded_total} assists
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-3">
-                  <div className="p-3 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-cohere-ink font-medium">Shots Conceded</span>
-                      <span className="font-bold font-mono text-cohere-primary">
-                        {currentPosStat.shots_conceded_per_game} / game
-                      </span>
+                  {[
+                    { label: "Goals conceded to this position", value: currentPosStat.goals_conceded_per_game, color: "bg-cohere-coral" },
+                    { label: "Assists conceded to this position", value: currentPosStat.assists_conceded_per_game, color: "bg-cohere-action-blue" },
+                  ].map((row) => (
+                    <div key={row.label} className="p-3 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
+                      <div className="flex justify-between text-xs mb-1.5">
+                        <span className="text-cohere-ink font-medium">{row.label}</span>
+                        <span className="font-bold font-mono text-cohere-primary">{row.value} / game</span>
+                      </div>
+                      <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
+                        <div className={`${row.color} h-full rounded-full`} style={{ width: `${Math.min(100, row.value * 200)}%` }} />
+                      </div>
                     </div>
-                    <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-cohere-coral h-full rounded-full"
-                        style={{ width: `${Math.min(100, currentPosStat.shots_conceded_per_game * 25)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-cohere-ink font-medium">Key Passes Allowed</span>
-                      <span className="font-bold font-mono text-cohere-primary">
-                        {currentPosStat.key_passes_conceded_per_game} / game
-                      </span>
-                    </div>
-                    <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-cohere-action-blue h-full rounded-full"
-                        style={{ width: `${Math.min(100, currentPosStat.key_passes_conceded_per_game * 35)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-cohere-ink font-medium">Tackles Conceded against Position</span>
-                      <span className="font-bold font-mono text-cohere-primary">
-                        {currentPosStat.tackles_conceded_per_game} / game
-                      </span>
-                    </div>
-                    <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-cohere-primary h-full rounded-full"
-                        style={{ width: `${Math.min(100, currentPosStat.tackles_conceded_per_game * 16)}%` }}
-                      />
-                    </div>
-                  </div>
+                  ))}
                 </div>
               </div>
             ) : (
               <div className="py-12 text-center text-xs text-cohere-muted space-y-2">
                 <Info size={24} className="mx-auto text-cohere-slate opacity-60" />
-                <p>Click on ST, LW, RW, CAM, CM, LB, CB, or RB on the pitch diagram to inspect conceded metric breakdowns.</p>
+                <p>Click on ST, LW, RW, CAM, CM, LB, CB, or RB on the pitch to see goals and assists conceded to that role.</p>
               </div>
             )}
           </div>
@@ -329,10 +321,12 @@ export default function OppositionAgainstPage() {
           {/* All Positions Overview List */}
           <div className="cohere-card-white p-4">
             <div className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider mb-2.5">
-              Positional Conceded Rankings
+              Conceded by Position (goals + assists per game)
             </div>
             <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              {POSITIONS.map((p) => {
+              {[...POSITIONS]
+                .sort((a, b) => involvement(teamData?.positions[b]) - involvement(teamData?.positions[a]))
+                .map((p) => {
                 const s = teamData?.positions[p];
                 if (!s) return null;
                 return (
@@ -355,9 +349,9 @@ export default function OppositionAgainstPage() {
                       </span>
                     </div>
                     <div className="text-right flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-cohere-primary">{s.shots_conceded_per_game} sh</span>
+                      <span className="text-xs font-mono font-bold text-cohere-primary">{s.goals_conceded_total} G</span>
                       <span className="text-[10px] font-mono font-bold text-cohere-coral px-1.5 py-0.5 rounded bg-cohere-soft-stone border border-cohere-coral/30">
-                        {s.vulnerability_score}
+                        {involvement(s)} / gm
                       </span>
                     </div>
                   </button>

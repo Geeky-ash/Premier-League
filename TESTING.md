@@ -38,13 +38,13 @@ Before any model artifact (`.pkl`) is serialized to `models/saved/`, it must pas
 
 | Module | Metric Required | Minimum Benchmark Gate | Action on Failure |
 | :--- | :--- | :--- | :--- |
-| **Transfer Value Predictor** | Mean Absolute Error (MAE) & $R^2$ | $R^2 \ge 0.60$, Normalized MAE $\le 18\%$ of valuation range | Halt serialization; log feature weights |
+| **Transfer Value Predictor** | Held-out MAE & $R^2$ on the two latest real seasons (chronological split) | $R^2 \ge 0.35$, MAE $\le$ €13M, and lower MAE than predicting the median | Raise `ValueError`; nothing is serialized |
 | **Match Outcome Predictor** | Confusion Matrix & Macro F1-Score | Macro $F1 \ge 0.45$, Balanced Accuracy $\ge 50\%$ | Flag underperforming class; tune weights |
-| **Player Scouting System** | Silhouette Score & Inertia | Average Silhouette Score $\ge 0.35$ for optimal $k$ | Reject $k$; re-run elbow optimization |
+| **Player Scouting System** | Silhouette on the unseen latest season ($k$ chosen on the season before) | Silhouette $\ge 0.25$ | Raise `ValueError`; nothing is serialized |
 
 **Automated Evaluation Gate Code Pattern**:
 ```python
-def validate_transfer_model(model, X_test, y_test, threshold_r2=0.60):
+def validate_transfer_model(model, X_test, y_test, threshold_r2=0.35):
     from sklearn.metrics import r2_score, mean_absolute_error
     predictions = model.predict(X_test)
     r2 = r2_score(y_test, predictions)

@@ -1,6 +1,5 @@
 "use client";
 
-import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
@@ -8,14 +7,13 @@ import {
   Award,
   TrendingUp,
   Sparkles,
-  Target,
   Shield,
   Clock,
-  ArrowRight,
 } from "lucide-react";
 import {
   fetchLeaderboards,
   fetchFilteredPlayerStats,
+  fetchPlayers,
   LeaderboardsResponse,
   LeaderboardPlayer,
   PlayerRecord,
@@ -25,21 +23,25 @@ import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
 import FilterBar, { FilterState } from "@/components/FilterBar";
 import PlayerDetailDrawer from "@/components/PlayerDetailDrawer";
 
+// Only statistics present in the real dataset (transfermarkt-datasets) are ranked.
 const CATEGORIES = [
   { id: "goals", label: "Goals", icon: Trophy, unit: "goals" },
   { id: "assists", label: "Assists", icon: Sparkles, unit: "assists" },
-  { id: "expected_goals", label: "Expected Goals (xG)", icon: Target, unit: "xG" },
-  { id: "shots_on_target", label: "Shots on Target", icon: Target, unit: "SoT" },
-  { id: "tackles", label: "Tackles & Duels", icon: Shield, unit: "tackles" },
-  { id: "fouls_committed", label: "Fouls Committed", icon: Shield, unit: "fouls" },
-  { id: "market_value_eur_m", label: "Market Valuation", icon: TrendingUp, unit: "€M" },
+  { id: "goal_contributions", label: "Goals + Assists", icon: Trophy, unit: "G+A" },
+  { id: "minutes_played", label: "Minutes Played", icon: Clock, unit: "mins" },
+  { id: "yellow_cards", label: "Yellow Cards", icon: Shield, unit: "cards" },
+  { id: "red_cards", label: "Red Cards", icon: Shield, unit: "cards" },
+  { id: "market_value_eur_m", label: "Market Value", icon: TrendingUp, unit: "€M" },
 ];
+
+const NO_PER_90 = new Set(["minutes_played", "market_value_eur_m"]);
 
 export default function SeasonLeaderboardsPage() {
   const [selectedCategory, setSelectedCategory] = useState("goals");
   const [data, setData] = useState<LeaderboardsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [drawerPlayer, setDrawerPlayer] = useState<PlayerRecord | null>(null);
+  const [allPlayers, setAllPlayers] = useState<PlayerRecord[]>([]);
   const [filterState, setFilterState] = useState<FilterState>({
     sample_size: "season",
     min_minutes: 1,
@@ -59,6 +61,31 @@ export default function SeasonLeaderboardsPage() {
     );
     if (matched) setSelectedCategory(matched.id);
   }, []);
+
+  useEffect(() => {
+    fetchPlayers().then(setAllPlayers).catch(() => {});
+  }, []);
+
+  /** Opens the dossier with the player's full real record (falls back to the leaderboard row). */
+  const openDrawer = (p: LeaderboardPlayer) => {
+    const full = allPlayers.find((r) => r.player_id === p.player_id);
+    setDrawerPlayer(
+      full ?? {
+        player_id: p.player_id,
+        name: p.name,
+        club: p.club,
+        position: p.position,
+        age: p.age,
+        appearances: p.appearances,
+        minutes_played: p.minutes_played,
+        goals: p.goals ?? 0,
+        assists: p.assists ?? 0,
+        yellow_cards: p.yellow_cards,
+        red_cards: p.red_cards,
+        market_value_eur_m: p.market_value_eur_m ?? 0,
+      }
+    );
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -89,14 +116,14 @@ export default function SeasonLeaderboardsPage() {
               return p.goals;
             case "assists":
               return p.assists;
-            case "expected_goals":
-              return Number((p.goals * 0.9 + p.shots_on_target * 0.08).toFixed(2));
-            case "shots_on_target":
-              return p.shots_on_target;
-            case "tackles":
-              return p.tackles;
-            case "fouls_committed":
-              return p.fouls_committed;
+            case "goal_contributions":
+              return p.goals + p.assists;
+            case "minutes_played":
+              return p.minutes_played;
+            case "yellow_cards":
+              return p.yellow_cards;
+            case "red_cards":
+              return p.red_cards;
             case "market_value_eur_m":
               return p.market_value_eur_m;
             default:
@@ -116,14 +143,19 @@ export default function SeasonLeaderboardsPage() {
             club: p.club,
             position: p.position,
             age: p.age,
-            appearances: p.matches_filtered || 25,
+            appearances: p.matches_filtered,
             minutes_played: p.minutes_played,
             stat_name: selectedCategory.toUpperCase(),
             stat_value: Number(val),
-            per_90_value: Number(((val / mins) * 90).toFixed(2)),
+            per_90_value: NO_PER_90.has(selectedCategory) ? 0 : Number(((val / mins) * 90).toFixed(2)),
+            goals: p.goals,
+            assists: p.assists,
+            yellow_cards: p.yellow_cards,
+            red_cards: p.red_cards,
+            market_value_eur_m: p.market_value_eur_m,
           };
         });
-        setData({ stat_category: selectedCategory.toUpperCase(), leaders });
+        setData({ stat_category: selectedCategory.toUpperCase(), leaders, season: res.season });
       })
       .catch(() => {
         fetchLeaderboards(selectedCategory, 25)
@@ -137,20 +169,17 @@ export default function SeasonLeaderboardsPage() {
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
-      <DemoDataNotice>
-        Leaderboard figures and per-match prop histories come from a generated sample dataset, not real
-        season statistics.
-      </DemoDataNotice>
       {/* Header */}
       <div>
         <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">
-          <Trophy size={14} /> Official Statistical Leaderboards // Season 2024/25
+          <Trophy size={14} /> Premier League Leaderboards // Season {data?.season ?? "2025/26"}
         </div>
         <h2 className="text-3xl font-display font-medium text-cohere-primary tracking-tight mt-1 flex items-center gap-2.5">
           <span>Premier League Statistical Leaders</span>
         </h2>
         <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-          Ranked leaderboards across all tracking metrics with per-90 normalized output and interactive multi-sample filters.
+          Real Premier League appearances, goals, assists and cards (source: transfermarkt-datasets, CC0), with
+          per-90 rates and filters over each player&apos;s match log.
         </p>
       </div>
 
@@ -192,21 +221,7 @@ export default function SeasonLeaderboardsPage() {
             className="cohere-card-white p-5 flex flex-col items-center text-center cursor-pointer hover:border-cohere-action-blue transition-all order-2 md:order-1"
             onClick={() => {
               const p = data.leaders[1];
-              setDrawerPlayer({
-                player_id: p.player_id,
-                name: p.name,
-                club: p.club,
-                position: p.position,
-                age: p.age,
-                minutes_played: p.minutes_played,
-                goals: p.stat_name.includes("GOALS") ? p.stat_value : 5,
-                assists: 4,
-                shots: 25,
-                pass_completion: 82,
-                dribbles: 20,
-                tackles_interceptions: 30,
-                market_value_eur_m: 45,
-              });
+              openDrawer(p);
             }}
           >
             <div className="w-8 h-8 rounded-full bg-cohere-soft-stone text-cohere-slate font-mono font-bold text-xs flex items-center justify-center mb-3 border border-cohere-hairline">
@@ -229,7 +244,7 @@ export default function SeasonLeaderboardsPage() {
             <div className="text-2xl font-bold font-mono text-cohere-action-blue mt-2">
               {data.leaders[1].stat_value}
               <span className="text-xs font-normal text-cohere-slate ml-1 font-body">
-                ({data.leaders[1].per_90_value}/90)
+                {NO_PER_90.has(selectedCategory) ? "" : `(${data.leaders[1].per_90_value}/90)`}
               </span>
             </div>
           </div>
@@ -239,21 +254,7 @@ export default function SeasonLeaderboardsPage() {
             className="product-card border border-cohere-coral p-6 flex flex-col items-center text-center cursor-pointer shadow-sm hover:border-cohere-coral transition-all order-1 md:order-2"
             onClick={() => {
               const p = data.leaders[0];
-              setDrawerPlayer({
-                player_id: p.player_id,
-                name: p.name,
-                club: p.club,
-                position: p.position,
-                age: p.age,
-                minutes_played: p.minutes_played,
-                goals: p.stat_name.includes("GOALS") ? p.stat_value : 10,
-                assists: 6,
-                shots: 40,
-                pass_completion: 84,
-                dribbles: 25,
-                tackles_interceptions: 35,
-                market_value_eur_m: 60,
-              });
+              openDrawer(p);
             }}
           >
             <div className="w-9 h-9 rounded-full bg-cohere-coral text-white font-mono font-bold text-sm flex items-center justify-center mb-3 shadow-sm">
@@ -285,7 +286,7 @@ export default function SeasonLeaderboardsPage() {
             <div className="text-3xl font-display font-medium text-cohere-coral mt-2">
               {data.leaders[0].stat_value}
               <span className="text-xs font-normal text-cohere-slate ml-1 font-body">
-                ({data.leaders[0].per_90_value}/90)
+                {NO_PER_90.has(selectedCategory) ? "" : `(${data.leaders[0].per_90_value}/90)`}
               </span>
             </div>
           </div>
@@ -295,21 +296,7 @@ export default function SeasonLeaderboardsPage() {
             className="cohere-card-white p-5 flex flex-col items-center text-center cursor-pointer hover:border-cohere-slate transition-all order-3"
             onClick={() => {
               const p = data.leaders[2];
-              setDrawerPlayer({
-                player_id: p.player_id,
-                name: p.name,
-                club: p.club,
-                position: p.position,
-                age: p.age,
-                minutes_played: p.minutes_played,
-                goals: p.stat_name.includes("GOALS") ? p.stat_value : 4,
-                assists: 3,
-                shots: 20,
-                pass_completion: 80,
-                dribbles: 18,
-                tackles_interceptions: 28,
-                market_value_eur_m: 40,
-              });
+              openDrawer(p);
             }}
           >
             <div className="w-8 h-8 rounded-full bg-cohere-soft-stone text-cohere-slate font-mono font-bold text-xs flex items-center justify-center mb-3 border border-cohere-hairline">
@@ -332,7 +319,7 @@ export default function SeasonLeaderboardsPage() {
             <div className="text-2xl font-bold font-mono text-cohere-primary mt-2">
               {data.leaders[2].stat_value}
               <span className="text-xs font-normal text-cohere-slate ml-1 font-body">
-                ({data.leaders[2].per_90_value}/90)
+                {NO_PER_90.has(selectedCategory) ? "" : `(${data.leaders[2].per_90_value}/90)`}
               </span>
             </div>
           </div>
@@ -359,21 +346,7 @@ export default function SeasonLeaderboardsPage() {
               <div
                 key={p.player_id}
                 onClick={() => {
-                  setDrawerPlayer({
-                    player_id: p.player_id,
-                    name: p.name,
-                    club: p.club,
-                    position: p.position,
-                    age: p.age,
-                    minutes_played: p.minutes_played,
-                    goals: p.stat_name.includes("GOALS") ? p.stat_value : 5,
-                    assists: 4,
-                    shots: 25,
-                    pass_completion: 82,
-                    dribbles: 20,
-                    tackles_interceptions: 30,
-                    market_value_eur_m: 45,
-                  });
+                  openDrawer(p);
                 }}
                 className="p-4 flex items-center justify-between hover:bg-cohere-soft-stone/30 transition-colors cursor-pointer group"
               >
@@ -417,7 +390,7 @@ export default function SeasonLeaderboardsPage() {
                     {p.stat_value}
                   </div>
                   <div className="text-[10px] text-cohere-muted uppercase font-mono font-bold">
-                    {p.per_90_value} / 90
+                    {NO_PER_90.has(selectedCategory) ? activeCategory.unit : `${p.per_90_value} / 90`}
                   </div>
                 </div>
               </div>

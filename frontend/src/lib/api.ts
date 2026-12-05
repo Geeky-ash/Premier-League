@@ -42,24 +42,27 @@ export interface HealthStatus {
   timestamp: string;
 }
 
+/** One real Premier League player-season (transfermarkt-datasets, CC0). */
 export interface PlayerRecord {
   player_id: number;
   name: string;
   club: string;
   age: number;
   position: string;
+  sub_position?: string;
+  season_label?: string;
+  appearances?: number;
+  starts?: number;
   minutes_played: number;
   goals: number;
   assists: number;
-  shots: number;
-  pass_completion: number;
-  dribbles: number;
-  tackles_interceptions: number;
-  market_value_eur_m: number;
-  expected_goals?: number;
-  shots_on_target?: number;
-  fouls_committed?: number;
   yellow_cards?: number;
+  red_cards?: number;
+  goals_per_90?: number;
+  assists_per_90?: number;
+  cards_per_90?: number;
+  market_value_eur_m: number;
+  valuation_date?: string;
   cluster_id?: number;
   cluster_archetype?: string;
   pca_x?: number;
@@ -93,6 +96,22 @@ export interface TransferPredictResponse {
   r2_score: number;
   mae_score: number;
   historical_trend: HistoricalTrendPoint[];
+  evaluation?: ModelEvaluation;
+}
+
+/** Held-out evaluation reported by a trained model bundle. */
+export interface ModelEvaluation {
+  split?: string;
+  train_seasons?: string;
+  test_seasons?: string;
+  test_season?: string;
+  test_rows?: number;
+  test_mae?: number;
+  test_r2?: number;
+  baseline_test_mae?: number;
+  silhouette_score?: number;
+  n_clusters?: number;
+  [key: string]: unknown;
 }
 
 export interface MatchPredictRequest {
@@ -215,6 +234,17 @@ export interface ScoutTwinResponse {
   pca_coords: { x: number; y: number };
   top_twins: PlayerTwin[];
   all_cluster_points: ClusterMapPoint[];
+  scouting_metrics?: string[];
+  target_metrics?: Record<string, number>;
+  evaluation?: ModelEvaluation;
+}
+
+export interface ScoutCustomProfile {
+  goals: number;
+  assists: number;
+  yellow_cards: number;
+  red_cards: number;
+  minutes_played: number;
 }
 
 /* ── Fixtures Hub Types ── */
@@ -262,41 +292,59 @@ export interface FilteredPlayerRecord {
   market_value_eur_m: number;
   sample_size: string;
   matches_filtered: number;
+  starts: number;
   minutes_played: number;
   goals: number;
   assists: number;
-  shots: number;
-  shots_on_target: number;
-  tackles: number;
-  fouls_committed: number;
+  yellow_cards: number;
+  red_cards: number;
   goals_per_90: number;
   assists_per_90: number;
-  shots_per_90: number;
-  sot_per_90: number;
-  tackles_per_90: number;
-  fouls_per_90: number;
-  logs_preview: any[];
+  logs_preview: PlayerMatchLog[];
+}
+
+/** One real Premier League appearance. */
+export interface PlayerMatchLog {
+  date: string;
+  matchday: string;
+  opponent: string;
+  venue: "H" | "A";
+  started: boolean;
+  minutes_played: number;
+  goals: number;
+  assists: number;
+  yellow_card: boolean;
+  red_card: boolean;
 }
 
 export interface FilteredPlayersResponse {
   filters_applied: Record<string, any>;
+  season?: string | null;
+  data_source?: string;
   total_players_matched: number;
   players: FilteredPlayerRecord[];
 }
 
-/* ── Opposition / Against Stats ── */
+/* ── Opposition / Against Stats (real, latest season) ── */
 export interface PositionalConcededStat {
-  shots_conceded_per_game: number;
-  tackles_conceded_per_game: number;
-  key_passes_conceded_per_game: number;
-  vulnerability_score: number;
+  goals_conceded_per_game: number;
+  assists_conceded_per_game: number;
+  goals_conceded_total: number;
+  assists_conceded_total: number;
 }
 
 export interface OppositionConcededTeam {
   club: string;
+  season: string;
+  matches: number;
+  goals_conceded_per_game: number;
+  shots_conceded_per_game?: number;
+  shots_on_target_conceded_per_game?: number;
+  corners_conceded_per_game?: number;
   positions: Record<string, PositionalConcededStat>;
-  formations: Record<string, { expected_shots_against: number; weak_zone: string; counter_vulnerability: string }>;
+  formations: Record<string, { goals_conceded_per_game: number; matches: number }>;
   overall_defensive_rating: number;
+  source: string;
 }
 
 /* ── H2H Snapshot ── */
@@ -342,11 +390,18 @@ export interface LeaderboardPlayer {
   per_90_value: number;
   appearances: number;
   minutes_played: number;
+  goals?: number;
+  assists?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+  market_value_eur_m?: number;
 }
 
 export interface LeaderboardsResponse {
   stat_category: string;
   leaders: LeaderboardPlayer[];
+  season?: string | null;
+  data_source?: string | null;
 }
 
 /* ── Core API Client Methods ── */
@@ -400,7 +455,10 @@ export async function scoutPlayerTwin(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ player_name: playerName }),
   });
-  if (!res.ok) throw new Error("Player scouting query failed");
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || "Player scouting query failed");
+  }
   return res.json();
 }
 

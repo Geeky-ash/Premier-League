@@ -1,6 +1,5 @@
 "use client";
 
-import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
@@ -39,6 +38,8 @@ const CLUSTER_PALETTE: Record<number, string> = {
   1: "#1863dc",
   2: "#ff7759",
   3: "#75758a",
+  4: "#c9a227",
+  5: "#9b6ad6",
 };
 
 const FEATURED_SCOUT_STARS = [
@@ -55,6 +56,7 @@ export default function ScoutingStudioPage() {
   const [selectedPlayer, setSelectedPlayer] = useState("Bukayo Saka");
   const [searchQuery, setSearchQuery] = useState("");
   const [scoutData, setScoutData] = useState<ScoutTwinResponse | null>(null);
+  const [scoutError, setScoutError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [drawerPlayer, setDrawerPlayer] = useState<PlayerRecord | null>(null);
   const [globalHits, setGlobalHits] = useState<GlobalSearchResponse["players"]>([]);
@@ -86,7 +88,9 @@ export default function ScoutingStudioPage() {
     setLoading(true);
     try {
       setScoutData(await scoutPlayerTwin(name));
-    } catch {
+      setScoutError(null);
+    } catch (err) {
+      setScoutError(err instanceof Error ? err.message : "Scouting query failed");
     } finally {
       setLoading(false);
     }
@@ -144,12 +148,15 @@ export default function ScoutingStudioPage() {
 
   const currentTargetRecord = players.find((p) => p.name === selectedPlayer);
 
+  // Legend built from the clusters the model actually produced
+  const clusterLegend = Array.from(
+    new Map((scoutData?.all_cluster_points || []).map((pt) => [pt.cluster_id, pt.cluster_archetype])).entries()
+  ).sort((a, b) => a[0] - b[0]);
+  const evaluation = scoutData?.evaluation;
+  const targetMetrics = scoutData?.target_metrics;
+
   return (
     <div className="space-y-10 animate-fade-in font-body">
-      <DemoDataNotice>
-        Player statistics used for clustering and similarity come from a generated sample dataset, not real
-        player data, so archetypes and &quot;twins&quot; only demonstrate the method.
-      </DemoDataNotice>
       {/* ── Header ── */}
       <div className="space-y-2">
         <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-cohere-coral">
@@ -160,8 +167,16 @@ export default function ScoutingStudioPage() {
           Player Scouting Studio
         </h2>
         <p className="text-sm sm:text-base text-cohere-body-muted max-w-3xl leading-relaxed">
-          Cluster tactical playing styles via K-Means and uncover statistical twins with multi-dimensional Euclidean similarity metrics.
+          K-Means clusters of real 2025/26 Premier League outfield players (900+ minutes) on goals, assists and
+          cards per 90, plus the closest players by Euclidean distance. The source data has no shots, passes,
+          dribbles or tackles, so this groups goal involvement and discipline, not full playing style.
         </p>
+        {evaluation && (
+          <p className="text-xs font-mono text-cohere-slate">
+            Trained on {String(evaluation.train_seasons)} · k={String(evaluation.n_clusters)} chosen on a validation
+            season · silhouette on unseen {String(evaluation.test_season)} players: {String(evaluation.silhouette_score)}
+          </p>
+        )}
       </div>
 
       {/* ── Featured Scouting Benchmarks ── */}
@@ -314,7 +329,7 @@ export default function ScoutingStudioPage() {
           </div>
           <div className="space-y-1">
             <div className="font-mono text-[10px] uppercase tracking-wider text-cohere-coral">
-              Target Tactical Profile
+              Target Profile{targetMetrics ? ` · ${targetMetrics.goals_per_90} G / ${targetMetrics.assists_per_90} A / ${targetMetrics.cards_per_90} cards per 90` : ""}
             </div>
             <div className="font-display text-2xl sm:text-3xl font-normal text-cohere-primary tracking-tight flex items-center gap-2">
               <span>{scoutData?.target_player || selectedPlayer}</span>
@@ -357,7 +372,7 @@ export default function ScoutingStudioPage() {
                 Cluster Archetype
               </div>
               <div className="font-display text-base font-normal text-cohere-primary">
-                {scoutData?.cluster_archetype || "Analyzing..."}
+                {scoutError ? "Not clustered" : scoutData?.cluster_archetype || "Analyzing..."}
               </div>
             </div>
           </div>
@@ -371,37 +386,24 @@ export default function ScoutingStudioPage() {
           <div className="flex items-center justify-between pb-2 border-b border-cohere-hairline">
             <div className="font-display text-base font-normal text-cohere-primary flex items-center gap-2">
               <Users className="w-4 h-4 text-cohere-coral" />
-              <span>Top 5 Statistical Twins (Euclidean Distance)</span>
+              <span>5 Closest Players (Euclidean Distance)</span>
             </div>
             {loading && <span className="text-xs font-mono text-cohere-coral animate-pulse">Computing...</span>}
           </div>
 
+          {scoutError && (
+            <p className="text-xs text-cohere-coral font-mono" role="alert">
+              {scoutError}
+            </p>
+          )}
           <div className="space-y-3">
-            {(scoutData?.top_twins || []).map((twin, idx) => (
+            {(scoutError ? [] : scoutData?.top_twins || []).map((twin, idx) => (
               <div
                 key={twin.name}
                 className="cohere-card-white p-4 hover:border-cohere-primary transition-all cursor-pointer flex items-center justify-between group rounded-sm shadow-sm"
                 onClick={() => {
                   const found = players.find((p) => p.name === twin.name);
-                  if (found) {
-                    setDrawerPlayer(found);
-                  } else {
-                    setDrawerPlayer({
-                      player_id: idx + 9000,
-                      name: twin.name,
-                      club: twin.club,
-                      position: twin.position,
-                      age: twin.age,
-                      minutes_played: 2000,
-                      goals: 5,
-                      assists: 4,
-                      shots: 25,
-                      pass_completion: 82,
-                      dribbles: 20,
-                      tackles_interceptions: 30,
-                      market_value_eur_m: twin.valuation_eur_m,
-                    });
-                  }
+                  if (found) setDrawerPlayer(found);
                 }}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -463,18 +465,18 @@ export default function ScoutingStudioPage() {
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="text-sm font-display text-white flex items-center gap-2">
               <Target className="w-4 h-4 text-cohere-coral" />
-              <span>2D PCA Tactical Map (All 4 Clusters)</span>
+              <span>2D PCA Map ({clusterLegend.length} Clusters)</span>
             </div>
-            <div className="flex items-center gap-3 text-[11px] font-mono text-cohere-muted">
-              <span className="flex items-center gap-1">
-                <span className="inline-block w-2 h-2 rounded-full bg-cohere-coral" /> Finishers
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block w-2 h-2 rounded-full bg-cohere-action-blue" /> Creators
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block w-2 h-2 rounded-full bg-cohere-deep-green" /> Anchors
-              </span>
+            <div className="flex items-center gap-3 text-[11px] font-mono text-cohere-muted flex-wrap justify-end">
+              {clusterLegend.map(([id, label]) => (
+                <span key={id} className="flex items-center gap-1">
+                  <span
+                    className="inline-block w-2 h-2 rounded-full"
+                    style={{ backgroundColor: CLUSTER_PALETTE[id] || "#93939f" }}
+                  />{" "}
+                  {label}
+                </span>
+              ))}
             </div>
           </div>
 

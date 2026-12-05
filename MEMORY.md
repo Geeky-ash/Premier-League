@@ -34,7 +34,7 @@ This living memory document tracks active configurations, technology choices, de
 | **MOD-06** | **Opposition / Against Analytics** | Positional Conceded Vectors (8 pos × 3 formations) | 🟢 Complete | 🟢 `opposition_conceded.json` | 🟢 `GET /api/v1/opposition-against` | 🟢 `/opposition` | `LIVE` |
 | **MOD-07** | **Season Leaderboards** | Ranked Leaders (7 categories + per-90) | 🟢 Complete | 🟢 Real-time from player data | 🟢 `GET /api/v1/leaderboards` | 🟢 `/leaderboards` | `LIVE` |
 | **MOD-08** | **In-Play Fouls & Alerts** | Telegram Bot API + SMTP Dispatch | 🟢 Complete | 🟢 `alerts.py` service | 🟢 `POST /api/v1/inplay/fouls/subscribe` | 🟢 `/inplay-fouls` | `LIVE` |
-| **MOD-09** | **Advanced Filtering Engine** | Multi-filter: sample, minutes, venue, starter | 🟢 Complete | 🟢 `player_prop_histories.json` | 🟢 `GET /api/v1/players/stats/filtered` | 🟢 `FilterBar.tsx` component | `LIVE` |
+| **MOD-09** | **Advanced Filtering Engine** | Multi-filter: sample, minutes, venue, starter | 🟢 Complete | 🟢 `player_match_logs.json` (real 2025/26) | 🟢 `GET /api/v1/players/stats/filtered` | 🟢 `FilterBar.tsx` component | `LIVE` |
 | **MOD-10** | **H2H & Head-to-Head Analysis** | 10-match history + player prop trends | 🟢 Complete | 🟢 Real-time computation | 🟢 `GET /api/v1/h2h/{home}/{away}` | 🟢 `H2HModal.tsx` | `LIVE` |
 | **MOD-11** | **Worldwide Multi-League Hub** | 3-Column Layout: Standings, Fixtures, Leaders | 🟢 Complete | 🟢 `global_football.py` | 🟢 `GET /api/v1/global/league/{slug}/standings` | 🟢 `/league/[slug]` | `LIVE` |
 | **MOD-12** | **Team Analytics & Match Log** | Comprehensive Metrics + Opposition Conceded | 🟢 Complete | 🟢 `global_football.py` | 🟢 `GET /api/v1/global/team/{slug}/stats` | 🟢 `/team/[slug]` | `LIVE` |
@@ -52,18 +52,17 @@ This living memory document tracks active configurations, technology choices, de
 - **Git Commit Policy**: No automated commits or pushes to GitHub until explicit user confirmation ("dont commit on github until i tell you").
 - **Tailwind & CSS Resolution**: Resolved Tailwind `@apply` opacity error by defining CSS properties directly for `.cohere-card`, `.cohere-pill-coral`, `.cohere-button-primary`, etc., in `globals.css` and exporting full hex color maps in `tailwind.config.js`. Verified with 100% clean production build (`npm run build`).
 - **Base Data Paths**:
-  - Raw storage: `./data/raw/` (`raw_players.json`, `raw_matches.json`)
-  - Processed storage: `./data/processed/` (`cleaned_players.csv`, `cleaned_matches.csv`)
+  - Raw storage: `./data/raw/` (`real_pl_*.csv` from transfermarkt-datasets, CC0; `raw_matches.json` synthetic legacy fixtures)
+  - Processed storage: `./data/processed/` (`player_seasons.csv` 2019/20-2025/26, `cleaned_players.csv` 2025/26, `cleaned_matches.csv`)
   - Model artifacts: `./models/saved/`
-    - `transfer_predictor.joblib` (LinearRegression + StandardScaler + OneHotEncoder)
+    - `transfer_predictor.joblib` (Ridge + age spline + OneHotEncoder, chronological held-out metrics)
     - `match_predictor.joblib` (XGBClassifier multi:softprob, 15 features incl. referee stats)
     - `match_outcome_xgb.pkl` (XGBClassifier duplicate for backwards compat)
-    - `scouting_kmeans.joblib` (KMeans k=4 + StandardScaler + PCA 2D)
+    - `scouting_kmeans.joblib` (KMeans k=4 on goals/assists/cards per 90 + StandardScaler + PCA 2D)
   - New processed data artifacts: `./data/processed/`
     - `referee_stats.json` — 16 PL referees with yellows/reds/fouls per game + strictness index (1.0–10.0)
-    - `player_prop_histories.json` — 32-matchday player prop logs (shots, SoT, tackles, fouls, venue, started)
-    - `opposition_conceded.json` — Positional conceded vectors (8 positions × 3 formations × 20 clubs)
-    - `team_props.json` — Team aggregate props (corners, cards by half, scored first %, BTTS)
+    - `player_match_logs.json` — real 2025/26 per-match logs (minutes, goals, assists, cards, venue, started)
+    - `opposition_conceded.json` — real goals/assists conceded by position and opponent formation per club
 
 ---
 

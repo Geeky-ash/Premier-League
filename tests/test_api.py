@@ -24,8 +24,10 @@ def test_health_check(client: TestClient):
     assert data["models_loaded"]["match_model"] is True
     assert data["models_loaded"]["scouting_model"] is True
     assert data["models_loaded"]["match_model_real"] is True
-    assert data["data_provenance"]["players_transfer_values_scouting"].startswith("synthetic")
     assert data["data_provenance"]["match_predictor"].startswith("real")
+    for key in ("players_transfer_values_scouting", "leaderboards_match_logs", "opposition_conceded"):
+        assert data["data_provenance"][key].startswith("real"), key
+    assert not any(v.startswith("synthetic") for v in data["data_provenance"].values())
 
 
 def test_get_players(client: TestClient):
@@ -34,7 +36,13 @@ def test_get_players(client: TestClient):
     assert response.status_code == 200
     players = response.json()
     assert isinstance(players, list)
-    assert len(players) >= 30
+    assert len(players) >= 300  # a full real Premier League season
+    first = players[0]
+    for field in ("goals", "assists", "minutes_played", "appearances", "starts", "market_value_eur_m", "season_label"):
+        assert field in first
+    # Columns the real source does not have must not be served (they used to be invented).
+    for field in ("shots", "pass_completion", "dribbles", "tackles_interceptions", "expected_goals"):
+        assert field not in first
 
 
 def test_get_clubs(client: TestClient):
@@ -61,6 +69,8 @@ def test_predict_transfer_value(client: TestClient):
     assert data["valuation_eur_m"] > 20.0
     assert data["position"] == "FW"
     assert len(data["historical_trend"]) > 0
+    assert data["evaluation"]["split"] == "chronological"
+    assert data["r2_score"] == round(data["evaluation"]["test_r2"], 3)
 
 
 def test_predict_match_outcome(client: TestClient):
@@ -98,6 +108,23 @@ def test_scout_twin_by_name(client: TestClient):
     assert "Bukayo Saka" in data["target_player"]
     assert len(data["top_twins"]) == 5
     assert len(data["all_cluster_points"]) > 0
+    assert data["scouting_metrics"] == ["goals_per_90", "assists_per_90", "cards_per_90"]
+
+
+def test_scout_twin_goalkeeper_not_in_pool(client: TestClient):
+    """Goalkeepers are real players but are left out of outfield clustering; the API says so."""
+    response = client.post("/api/v1/predict/scout-twin", json={"player_name": "Jordan Pickford"})
+    assert response.status_code == 404
+    assert "scouting pool" in response.json()["detail"]
+
+
+def test_scout_twin_custom_profile(client: TestClient):
+    response = client.post(
+        "/api/v1/predict/scout-twin",
+        json={"goals": 20, "assists": 5, "minutes_played": 2700, "yellow_cards": 2},
+    )
+    assert response.status_code == 200
+    assert response.json()["target_metrics"]["goals_per_90"] == round(20 * 90 / 2700, 3)
 
 
 # =====================================================================
@@ -131,8 +158,18 @@ def test_filtered_player_stats(client: TestClient):
     assert len(data["players"]) > 0
     first_p = data["players"][0]
     assert "goals_per_90" in first_p
-    assert "shots_per_90" in first_p
-    assert "fouls_per_90" in first_p
+    assert "shots_per_90" not in first_p
+    # Every counted match is a real start with 45+ minutes, at most 5 per player.
+    for player in data["players"]:
+        assert player["matches_filtered"] <= 5
+        assert player["starts"] == player["matches_filtered"]
+        assert all(log["started"] and log["minutes_played"] >= 45 for log in player["logs_preview"])
+
+
+def test_filtered_player_stats_venue_split(client: TestClient):
+    home = client.get("/api/v1/players/stats/filtered?venue=home").json()
+    for player in home["players"][:20]:
+        assert all(log["venue"] == "H" for log in player["logs_preview"])
 
 
 def test_opposition_against_stats(client: TestClient):
@@ -150,7 +187,12 @@ def test_opposition_against_stats(client: TestClient):
     assert "positions" in club_data
     assert "formations" in club_data
     assert "ST" in club_data["positions"]
-    assert "shots_conceded_per_game" in club_data["positions"]["ST"]
+    assert "goals_conceded_per_game" in club_data["positions"]["ST"]
+    assert club_data["matches"] == 38
+    assert 0 <= club_data["overall_defensive_rating"] <= 10
+    # Goals conceded to all roles cannot exceed the goals the club actually conceded.
+    role_goals = sum(v["goals_conceded_total"] for v in club_data["positions"].values())
+    assert role_goals <= round(club_data["goals_conceded_per_game"] * club_data["matches"])
 
 
 def test_h2h_snapshot(client: TestClient):
@@ -185,7 +227,7 @@ def test_h2h_without_meetings_reports_zero(client: TestClient):
 
 def test_leaderboards(client: TestClient):
     """Verifies that /api/v1/leaderboards returns ranked players across categories."""
-    for category in ["goals", "assists", "expected_goals", "tackles", "fouls_committed"]:
+    for category in ["goals", "assists", "goal_contributions", "yellow_cards", "market_value_eur_m"]:
         response = client.get(f"/api/v1/leaderboards?category={category}&limit=10")
         assert response.status_code == 200
         data = response.json()
@@ -193,6 +235,12 @@ def test_leaderboards(client: TestClient):
         assert data["leaders"][0]["rank"] == 1
         # Descending order check
         assert data["leaders"][0]["stat_value"] >= data["leaders"][1]["stat_value"]
+        assert data["season"] == "2025/26"
+
+
+def test_leaderboards_reject_categories_without_real_data(client: TestClient):
+    for category in ["expected_goals", "tackles", "fouls_committed", "shots_on_target"]:
+        assert client.get(f"/api/v1/leaderboards?category={category}").status_code == 400
 
 
 def test_alert_endpoints_require_sign_in(client: TestClient):

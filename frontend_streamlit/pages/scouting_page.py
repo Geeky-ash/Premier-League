@@ -98,20 +98,20 @@ def render_scouting_page() -> None:
     with col_kpi1:
         render_glass_card(
             "Clustering Model",
-            "<div style='font-size: 1.1rem; font-weight: 700; color: #00FF85;'>K-Means (k=4)</div>"
-            "<div style='font-size: 0.8rem; color: #94A3B8;'>StandardScaler Normalization</div>",
+            f"<div style='font-size: 1.1rem; font-weight: 700; color: #00FF85;'>K-Means (k={metrics.get('n_clusters', len(archetypes))})</div>"
+            "<div style='font-size: 0.8rem; color: #94A3B8;'>Goals, assists, cards per 90 · real 2025/26 data</div>",
             badge="ACTIVE",
         )
     with col_kpi2:
-        sil_score = metrics.get("silhouette_score", 0.47)
+        sil_score = metrics.get("silhouette_score", float("nan"))
         render_glass_card(
             "Cluster Cohesion",
             f"<div style='font-size: 1.1rem; font-weight: 700; color: #00E5FF;'>Silhouette: {sil_score:.3f}</div>"
-            "<div style='font-size: 0.8rem; color: #94A3B8;'>Separation & Denseness Benchmark</div>",
+            f"<div style='font-size: 0.8rem; color: #94A3B8;'>Held-out season {metrics.get('test_season', '')}</div>",
             badge="BENCHMARK",
         )
     with col_kpi3:
-        pca_var = metrics.get("pca_variance_ratio_sum", 0.83)
+        pca_var = metrics.get("pca_variance_ratio_sum", float("nan"))
         render_glass_card(
             "2D Dimensionality",
             f"<div style='font-size: 1.1rem; font-weight: 700; color: #E90052;'>{pca_var * 100:.1f}% Variance</div>"
@@ -162,10 +162,10 @@ def render_scouting_page() -> None:
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; font-size: 0.85rem;">
                     <div>Goals/90: <b style="color: #00FF85;">{player_row.get('goals_per_90', player_row['goals'])}</b></div>
                     <div>Assists/90: <b style="color: #00E5FF;">{player_row.get('assists_per_90', player_row['assists'])}</b></div>
-                    <div>Pass Comp: <b style="color: #FFFFFF;">{player_row['pass_completion']}%</b></div>
-                    <div>Shots/90: <b style="color: #FFFFFF;">{player_row.get('shots_per_90', player_row['shots'])}</b></div>
-                    <div>Dribbles/90: <b style="color: #FFFFFF;">{player_row.get('dribbles_per_90', player_row['dribbles'])}</b></div>
-                    <div>Tackles/90: <b style="color: #E90052;">{player_row.get('tackles_interceptions_per_90', player_row['tackles_interceptions'])}</b></div>
+                    <div>Cards/90: <b style="color: #E90052;">{player_row.get('cards_per_90', 0)}</b></div>
+                    <div>Minutes: <b style="color: #FFFFFF;">{player_row['minutes_played']}</b></div>
+                    <div>Apps (starts): <b style="color: #FFFFFF;">{player_row['appearances']} ({player_row['starts']})</b></div>
+                    <div>Market value: <b style="color: #FFFFFF;">€{player_row['market_value_eur_m']}M</b></div>
                 </div>
             </div>
             """,
