@@ -85,22 +85,29 @@ PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 
 def _load_dotenv_file() -> None:
-    """Loads optional .env variables (TELEGRAM_BOT_TOKEN, FOOTBALL_DATA_API_KEY, SMTP_*) into os.environ."""
-    env_path = PROJECT_ROOT / ".env"
-    if not env_path.exists():
-        return
-    try:
-        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip().strip('"').strip("'")
-            if key and val:
-                os.environ.setdefault(key, val)
-    except Exception as exc:
-        logger.warning("Could not parse .env file: %s", exc)
+    """Loads optional local settings into os.environ without overriding real environment variables.
+
+    `.env.local` (machine-specific, e.g. DATABASE_URL written by `neon init`) is read before `.env`,
+    so its values win; both files are git-ignored.
+    """
+    for name in (".env.local", ".env"):
+        env_path = PROJECT_ROOT / name
+        if not env_path.exists():
+            continue
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if key.startswith("export "):
+                    key = key[len("export "):].strip()
+                val = val.strip().strip('"').strip("'")
+                if key and val:
+                    os.environ.setdefault(key, val)
+        except Exception as exc:
+            logger.warning("Could not parse %s: %s", name, exc)
 
 
 _load_dotenv_file()

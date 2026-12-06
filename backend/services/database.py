@@ -147,6 +147,10 @@ def _open_postgres() -> Any:
     is_local = host in ("", "localhost", "127.0.0.1", "::1") or host.startswith("/")
     if "sslmode" not in info and not is_local:
         kwargs["sslmode"] = "require"
+    # Connection poolers (Neon's "-pooler" hosts run PgBouncer) may hand each transaction a different
+    # server connection, so server-side prepared statements are switched off for them.
+    if "-pooler" in host:
+        kwargs["prepare_threshold"] = None
     return psycopg.connect(url, **kwargs)
 
 

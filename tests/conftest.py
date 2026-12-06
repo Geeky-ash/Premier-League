@@ -11,6 +11,9 @@ import pytest
 # so test runs never write users, favorites or alert rules into data/app_state.db.
 _TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="pl_analytics_tests_"))
 os.environ["APP_DB_PATH"] = str(_TEST_DB_DIR / "app_state_test.db")
+# Tests must never write to a real database: an empty DATABASE_URL wins over one in .env
+# (backend.main loads .env with setdefault), so the throwaway SQLite file above is used.
+os.environ["DATABASE_URL"] = ""
 
 
 @pytest.fixture(autouse=True)

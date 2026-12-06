@@ -42,3 +42,4 @@ Desktop.ini
 data/app_state.db*
 *.db
 frontend/tsconfig.tsbuildinfo
+.neon
