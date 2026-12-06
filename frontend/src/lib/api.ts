@@ -881,6 +881,17 @@ export interface LiveMatchDetailResponse {
   };
 }
 
+/** Status chip text: local kickoff time for upcoming matches, ESPN's clock/result otherwise. */
+export function matchStatusLabel(match: Pick<LiveScoreboardMatch, "status_state" | "status_label" | "date_iso">): string {
+  if (match.status_state === "upcoming" && match.date_iso) {
+    const kickoff = new Date(match.date_iso);
+    if (!Number.isNaN(kickoff.getTime())) {
+      return kickoff.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+  }
+  return match.status_label;
+}
+
 export async function fetchLiveScoreboard(
   date?: string,
   league?: string
@@ -888,8 +899,12 @@ export async function fetchLiveScoreboard(
   const params = new URLSearchParams();
   if (date) params.set("date", date);
   if (league && league !== "all") params.set("league", league);
-  const qs = params.toString() ? `?${params.toString()}` : "";
-  const res = await fetch(`${API_BASE}/live/scoreboard${qs}`, { cache: "no-store" });
+  // Group matches by the viewer's local day (ESPN files them by US Eastern day otherwise).
+  // Offset is taken at local noon of the selected day so DST changes are respected.
+  const offsetProbe = date ? new Date(`${date}T12:00:00`) : new Date();
+  const tzOffset = -(Number.isNaN(offsetProbe.getTime()) ? new Date() : offsetProbe).getTimezoneOffset();
+  params.set("tz_offset", String(tzOffset));
+  const res = await fetch(`${API_BASE}/live/scoreboard?${params.toString()}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch live scoreboard");
   return res.json();
 }

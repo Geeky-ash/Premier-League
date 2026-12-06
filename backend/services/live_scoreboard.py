@@ -9,7 +9,7 @@ in-memory caching and graceful fallback, powering:
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date as date_cls, datetime, timedelta, timezone
 import logging
 import re
 import time
@@ -23,6 +23,13 @@ logger = logging.getLogger("live_scoreboard")
 ESPN_SITE_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
 ESPN_COMMON_BASE = "https://site.web.api.espn.com/apis/common/v3"
+
+# ESPN's scoreboard "day" follows US Eastern time (UTC-5 in winter, UTC-4 in summer), so a
+# 20:00 UTC kickoff on Saturday is still Saturday on ESPN even where it is already Sunday locally.
+ESPN_DAY_OFFSETS_HOURS = (5, 4)
+# The /all/ scoreboard silently truncates at 100 events unless a larger limit is requested.
+ESPN_SCOREBOARD_LIMIT = 500
+MAX_TZ_OFFSET_MINUTES = 14 * 60
 
 # Major leagues polled cleanly with authoritative crests & ordering
 MAJOR_LEAGUES: List[Dict[str, Any]] = [
@@ -130,30 +137,39 @@ def _session() -> requests.Session:
     return s
 
 
+_SEASON_SLUG_LEAGUES: Dict[str, Tuple[str, str, str, str]] = {
+    "english-premier-league": ("premier-league", "Premier League", "ENGLAND", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"),
+    "english-league-championship": ("championship", "Championship", "ENGLAND", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"),
+    "english-championship": ("championship", "Championship", "ENGLAND", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"),
+    "laliga": ("la-liga", "La Liga", "SPAIN", "🇪🇸"),
+    "spanish-laliga": ("la-liga", "La Liga", "SPAIN", "🇪🇸"),
+    "german-bundesliga": ("bundesliga", "Bundesliga", "GERMANY", "🇩🇪"),
+    "italian-serie-a": ("serie-a", "Serie A", "ITALY", "🇮🇹"),
+    "ligue-1": ("ligue-1", "Ligue 1", "FRANCE", "🇫🇷"),
+    "french-ligue-1": ("ligue-1", "Ligue 1", "FRANCE", "🇫🇷"),
+    "uefa-champions-league": ("champions-league", "UEFA Champions League", "EUROPE", "🇪🇺"),
+    "champions-league": ("champions-league", "UEFA Champions League", "EUROPE", "🇪🇺"),
+    "uefa-europa-league": ("europa-league", "UEFA Europa League", "EUROPE", "🇪🇺"),
+    "europa-league": ("europa-league", "UEFA Europa League", "EUROPE", "🇪🇺"),
+    "mls": ("mls", "MLS", "USA", "🇺🇸"),
+    "major-league-soccer": ("mls", "MLS", "USA", "🇺🇸"),
+}
+
+
 def _infer_league_from_season_slug(season_slug: str) -> Tuple[str, str, str, str]:
-    """Maps an ESPN season.slug when an event only came from /soccer/all/scoreboard."""
+    """Maps an ESPN season.slug when an event only came from /soccer/all/scoreboard.
+
+    Matches the whole league part of the slug (e.g. "2026-27-english-premier-league"), so
+    look-alikes such as "russian-premier-league", "german-2-bundesliga" or
+    "scottish-championship" keep their own names instead of borrowing a major league's.
+    """
     s = (season_slug or "").lower()
-    if "premier-league" in s:
-        return "premier-league", "Premier League", "ENGLAND", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
-    if "championship" in s:
-        return "championship", "Championship", "ENGLAND", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"
-    if "laliga" in s or "la-liga" in s:
-        return "la-liga", "La Liga", "SPAIN", "🇪🇸"
-    if "bundesliga" in s:
-        return "bundesliga", "Bundesliga", "GERMANY", "🇩🇪"
-    if "serie-a" in s:
-        return "serie-a", "Serie A", "ITALY", "🇮🇹"
-    if "ligue-1" in s:
-        return "ligue-1", "Ligue 1", "FRANCE", "🇫🇷"
-    if "champions-league" in s:
-        return "champions-league", "UEFA Champions League", "EUROPE", "🇪🇺"
-    if "europa-league" in s:
-        return "europa-league", "UEFA Europa League", "EUROPE", "🇪🇺"
+    league_part = re.sub(r"^\d{4}(-\d{2})?-", "", s)
+    if league_part in _SEASON_SLUG_LEAGUES:
+        return _SEASON_SLUG_LEAGUES[league_part]
     if "copa-del-rey" in s or "second-round" in s:
         return "domestic-cup", "Cup / Knockout Competition", "WORLD", "🏆"
-    if "mls" in s:
-        return "mls", "MLS", "USA", "🇺🇸"
-    cleaned = re.sub(r"^\d{4}(-\d{2})?-", "", s).replace("-", " ").title() or "World Football"
+    cleaned = league_part.replace("-", " ").title() or "World Football"
     return _slugify(cleaned) or "world-football", cleaned, "WORLD", "🌍"
 
 
@@ -285,22 +301,76 @@ def _parse_espn_event(
     }
 
 
+def _espn_days_for_window(start_utc: datetime, end_utc: datetime) -> List[str]:
+    """ESPN scoreboard dates (YYYYMMDD) whose Eastern-time day overlaps [start_utc, end_utc)."""
+    first = (start_utc - timedelta(hours=max(ESPN_DAY_OFFSETS_HOURS))).date()
+    last = (end_utc - timedelta(seconds=1) - timedelta(hours=min(ESPN_DAY_OFFSETS_HOURS))).date()
+    days: List[str] = []
+    cur = first
+    while cur <= last:
+        days.append(cur.strftime("%Y%m%d"))
+        cur += timedelta(days=1)
+    return days
+
+
+def _fetch_espn_scoreboard_day(code: str, espn_date: str, ttl: int) -> List[Dict[str, Any]]:
+    """Raw ESPN events for one league code and one ESPN scoreboard day (cached)."""
+    cache_key = f"espn_day:{code}:{espn_date}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        url = f"{ESPN_SITE_BASE}/{code}/scoreboard?dates={espn_date}&limit={ESPN_SCOREBOARD_LIMIT}"
+        resp = _session().get(url, timeout=5.0)
+        if resp.status_code == 200:
+            events = resp.json().get("events") or []
+            _cache_set(cache_key, events, ttl)
+            return events
+        logger.warning("ESPN scoreboard %s/%s returned HTTP %s", code, espn_date, resp.status_code)
+    except Exception as exc:
+        logger.warning("ESPN scoreboard fetch failed for %s/%s: %s", code, espn_date, exc)
+    return []
+
+
+def _parse_event_time(date_iso: str) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(date_iso.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
 def fetch_live_scoreboard_by_date(
     date_str: str,
     league_filter: Optional[str] = None,
+    tz_offset_minutes: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Fetches real live, upcoming, and historical completed football matches for YYYY-MM-DD."""
-    clean_date = (date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")).strip()
-    espn_date = clean_date.replace("-", "")
-    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    ttl = 15 if clean_date == today_utc else 180
+    """Fetches real live, upcoming, and completed football matches for a YYYY-MM-DD day.
 
-    cache_key = f"scoreboard:{espn_date}:{league_filter or 'all'}"
+    With ``tz_offset_minutes`` (viewer's local time minus UTC, e.g. 330 for IST) the day is the
+    viewer's local calendar day: every match kicking off between local 00:00 and 24:00 is returned,
+    whichever ESPN day it is filed under. Without it, ESPN's own (US Eastern) day is used.
+    """
+    clean_date = (date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")).strip()
+    day = date_cls.fromisoformat(clean_date)
+    now_utc = datetime.now(timezone.utc)
+
+    window: Optional[Tuple[datetime, datetime]] = None
+    if tz_offset_minutes is not None:
+        offset = max(-MAX_TZ_OFFSET_MINUTES, min(MAX_TZ_OFFSET_MINUTES, int(tz_offset_minutes)))
+        start_utc = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) - timedelta(minutes=offset)
+        window = (start_utc, start_utc + timedelta(days=1))
+        espn_days = _espn_days_for_window(*window)
+        is_current = window[0] - timedelta(hours=6) <= now_utc < window[1] + timedelta(hours=6)
+    else:
+        espn_days = [day.strftime("%Y%m%d")]
+        is_current = abs((day - now_utc.date()).days) <= 1
+    ttl = 15 if is_current else 180
+
+    cache_key = f"scoreboard:{clean_date}:{league_filter or 'all'}:{tz_offset_minutes}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    s = _session()
     events_by_id: Dict[str, Dict[str, Any]] = {}
 
     targets: List[Tuple[str, Optional[Dict[str, Any]]]] = []
@@ -310,21 +380,19 @@ def fetch_live_scoreboard_by_date(
     else:
         targets = [(l["espn_code"], l) for l in MAJOR_LEAGUES[:7]] + [("all", None)]
 
-    def _fetch_one(target: Tuple[str, Optional[Dict[str, Any]]]) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-        code, meta = target
-        try:
-            url = f"{ESPN_SITE_BASE}/{code}/scoreboard?dates={espn_date}"
-            resp = s.get(url, timeout=5.0)
-            if resp.status_code == 200:
-                payload = resp.json()
-                return meta, payload.get("events") or []
-        except Exception as exc:
-            logger.debug("ESPN scoreboard fetch failed for %s/%s: %s", code, espn_date, exc)
-        return meta, []
+    jobs = [(code, meta, espn_day) for code, meta in targets for espn_day in espn_days]
 
-    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-        for meta, ev_list in pool.map(_fetch_one, targets):
+    def _fetch_one(job: Tuple[str, Optional[Dict[str, Any]], str]) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+        code, meta, espn_day = job
+        return meta, _fetch_espn_scoreboard_day(code, espn_day, ttl)
+
+    with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
+        for meta, ev_list in pool.map(_fetch_one, jobs):
             for ev in ev_list:
+                if window is not None:
+                    kickoff = _parse_event_time(ev.get("date") or "")
+                    if kickoff is None or not (window[0] <= kickoff < window[1]):
+                        continue
                 parsed = _parse_espn_event(ev, meta)
                 if not parsed:
                     continue
@@ -375,6 +443,7 @@ def fetch_live_scoreboard_by_date(
 
     result = {
         "selected_date": clean_date,
+        "tz_offset_minutes": tz_offset_minutes,
         "source": "espn_live" if matches else "espn_empty",
         "synced_at": datetime.now(timezone.utc).isoformat(),
         "total_matches": len(matches),

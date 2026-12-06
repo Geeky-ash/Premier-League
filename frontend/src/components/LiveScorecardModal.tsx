@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { X, Users, BarChart3, Clock, MapPin, Shield, ArrowUpRight } from "lucide-react";
-import { fetchLiveMatchDetail, LiveMatchDetailResponse, LiveScoreboardMatch } from "@/lib/api";
+import { fetchLiveMatchDetail, LiveMatchDetailResponse, LiveScoreboardMatch, matchStatusLabel } from "@/lib/api";
 
 interface Props {
   match: LiveScoreboardMatch | null;
@@ -63,7 +63,7 @@ export default function LiveScorecardModal({ match, open, onClose }: Props) {
                   : "bg-white/15 text-white"
               }`}
             >
-              {detail?.status_detail || match.status_label}
+              {state === "upcoming" ? matchStatusLabel(match) : detail?.status_detail || match.status_label}
             </span>
             <span className="font-mono text-xs text-white/80 truncate">
               {detail?.league || match.league_name}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import H2HModal from "@/components/H2HModal";
@@ -9,6 +9,7 @@ import MatchPreviewModal from "@/components/MatchPreviewModal";
 import {
   fetchGlobalLeagueOverview,
   fetchLiveScoreboard,
+  matchStatusLabel,
   LeagueStandingItem,
   LiveScoreboardMatch,
   LiveScoreboardResponse,
@@ -249,16 +250,20 @@ export default function MatchdayHub() {
   const [selectedShot, setSelectedShot] = useState<ShotDot | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
+  // Only the newest scoreboard request may update state, so a slow response for a
+  // previously selected day can never overwrite the day the user is looking at now.
+  const scoreboardRequestId = useRef(0);
   const loadScoreboard = useCallback(
     async (dateIso: string, leagueSlug: string) => {
+      const requestId = ++scoreboardRequestId.current;
       setLoadingScoreboard(true);
       try {
         const res = await fetchLiveScoreboard(dateIso, leagueSlug);
-        setScoreboard(res);
+        if (requestId === scoreboardRequestId.current) setScoreboard(res);
       } catch {
         // leave current or empty state gracefully
       } finally {
-        setLoadingScoreboard(false);
+        if (requestId === scoreboardRequestId.current) setLoadingScoreboard(false);
       }
     },
     []
@@ -668,7 +673,7 @@ export default function MatchdayHub() {
                             <span className="w-2 h-2 rounded-full bg-secondary-container animate-pulse" />
                           )}
                           <span className="font-label-md text-label-md font-bold tracking-tight">
-                            {featuredMatch.status_label}
+                            {matchStatusLabel(featuredMatch)}
                           </span>
                         </div>
                         <span className="font-label-xs text-label-xs text-outline uppercase font-semibold">
@@ -920,7 +925,7 @@ export default function MatchdayHub() {
                                     : "bg-surface-container text-outline"
                                 }`}
                               >
-                                {m.status_label}
+                                {matchStatusLabel(m)}
                               </span>
 
                               <div className="flex items-center gap-2 text-[10px] font-mono">
@@ -1231,7 +1236,7 @@ export default function MatchdayHub() {
         homeLogo={previewMatch?.home_logo}
         awayLogo={previewMatch?.away_logo}
         leagueSlug={previewMatch?.espn_league || "all"}
-        statusLabel={previewMatch?.status_label}
+        statusLabel={previewMatch ? matchStatusLabel(previewMatch) : undefined}
         open={!!previewMatch}
         onClose={() => setPreviewMatch(null)}
       />

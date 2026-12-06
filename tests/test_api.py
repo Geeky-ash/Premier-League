@@ -536,6 +536,65 @@ def test_live_scoreboard_and_universal_player_search(client: TestClient):
     assert len(hits["players"]) >= 1
 
 
+def _fake_espn_event(event_id: str, kickoff_iso: str, home: str, away: str) -> dict:
+    return {
+        "id": event_id,
+        "date": kickoff_iso,
+        "name": f"{away} at {home}",
+        "competitions": [
+            {
+                "competitors": [
+                    {"homeAway": "home", "score": "0", "team": {"id": f"{event_id}1", "displayName": home}},
+                    {"homeAway": "away", "score": "0", "team": {"id": f"{event_id}2", "displayName": away}},
+                ],
+                "status": {"type": {"state": "pre", "shortDetail": "Scheduled"}},
+            }
+        ],
+    }
+
+
+def test_live_scoreboard_groups_matches_by_viewer_local_day(client: TestClient, monkeypatch):
+    """A 20:00 UTC Saturday kickoff is filed under Saturday by ESPN but is Sunday 01:30 in IST."""
+    from backend.services import live_scoreboard as ls
+
+    espn_days = {
+        "20310104": [
+            _fake_espn_event("9001", "2031-01-04T12:30Z", "Chelsea", "Liverpool"),
+            _fake_espn_event("9002", "2031-01-04T20:00Z", "Brentford", "Manchester City"),
+        ],
+        "20310105": [_fake_espn_event("9003", "2031-01-05T14:00Z", "Everton", "Fulham")],
+        "20310106": [_fake_espn_event("9004", "2031-01-06T20:00Z", "Arsenal", "Tottenham Hotspur")],
+    }
+    requested = []
+
+    def fake_day(code, espn_date, ttl):
+        requested.append(espn_date)
+        return espn_days.get(espn_date, [])
+
+    monkeypatch.setattr(ls, "_fetch_espn_scoreboard_day", fake_day)
+
+    def ids(params):
+        res = client.get("/api/v1/live/scoreboard", params={"league": "premier-league", **params})
+        assert res.status_code == 200, res.text
+        return sorted(m["id"] for m in res.json()["matches"])
+
+    # IST viewer (UTC+5:30): Sunday 5 Jan local runs 4 Jan 18:30Z -> 5 Jan 18:30Z.
+    assert ids({"date": "2031-01-05", "tz_offset": 330}) == ["9002", "9003"]
+    assert "20310104" in requested and "20310105" in requested
+    # Saturday in IST keeps only the 12:30Z match; the 20:00Z one moved to Sunday.
+    assert ids({"date": "2031-01-04", "tz_offset": 330}) == ["9001"]
+    # UTC viewer and the legacy ESPN-day mode both keep Saturday's two matches together.
+    assert ids({"date": "2031-01-04", "tz_offset": 0}) == ["9001", "9002"]
+    assert ids({"date": "2031-01-04"}) == ["9001", "9002"]
+    # US Pacific viewer (UTC-8): Monday 20:00Z is still Monday local.
+    assert ids({"date": "2031-01-06", "tz_offset": -480}) == ["9004"]
+
+
+def test_live_scoreboard_rejects_bad_date_and_offset(client: TestClient):
+    assert client.get("/api/v1/live/scoreboard", params={"date": "05-12-2026"}).status_code == 422
+    assert client.get("/api/v1/live/scoreboard", params={"date": "2026-12-05", "tz_offset": 2000}).status_code == 422
+
+
 def test_alerts_status_and_live_team_schedule(client: TestClient):
     """Verifies /api/v1/alerts/status schema and live team schedule structure."""
     res_status = client.get("/api/v1/alerts/status")
@@ -787,3 +846,13 @@ def test_match_predictor_leakage_free_and_inplay_modes(client: TestClient):
 
 
 
+
+
+def test_season_slug_inference_does_not_borrow_major_league_names():
+    from backend.services.live_scoreboard import _infer_league_from_season_slug as infer
+
+    assert infer("2026-27-english-premier-league")[0] == "premier-league"
+    assert infer("2026-27-german-bundesliga")[0] == "bundesliga"
+    assert infer("2026-27-russian-premier-league")[0] == "russian-premier-league"
+    assert infer("2026-27-german-2-bundesliga")[0] == "german-2-bundesliga"
+    assert infer("2026-27-scottish-championship")[0] == "scottish-championship"

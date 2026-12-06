@@ -1714,11 +1714,21 @@ def api_get_global_fixtures(
 def api_get_live_scoreboard(
     date: Optional[str] = Query(None, description="Match date YYYY-MM-DD (defaults to today UTC)"),
     league: Optional[str] = Query(None, description="Optional league slug filter"),
+    tz_offset: Optional[int] = Query(
+        None,
+        ge=-840,
+        le=840,
+        description="Viewer's UTC offset in minutes (e.g. 330 for IST). Groups matches by the viewer's local day.",
+    ),
 ):
     """Returns real-time live, scheduled, and historical completed match scorecards via ESPN."""
     from backend.services.live_scoreboard import fetch_live_scoreboard_by_date
     target_date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return fetch_live_scoreboard_by_date(target_date, league_filter=league)
+    try:
+        datetime.strptime(target_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="date must be in YYYY-MM-DD format.")
+    return fetch_live_scoreboard_by_date(target_date, league_filter=league, tz_offset_minutes=tz_offset)
 
 
 @app.get("/api/v1/live/match/{event_id}")
