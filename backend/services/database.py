@@ -103,6 +103,9 @@ _ADDED_COLUMNS = [
     ("analyst_users", "password_hash", "TEXT"),
     ("analyst_users", "created_at", "TEXT"),
     ("foul_subscriptions", "owner_email", "TEXT"),
+    # Favourite team from the worldwide search: its team-page slug and crest image URL.
+    ("user_profiles", "favorite_team_slug", "TEXT"),
+    ("user_profiles", "favorite_team_crest", "TEXT"),
 ]
 
 
@@ -473,6 +476,8 @@ def db_get_profile(email: str) -> Optional[Dict[str, Any]]:
         "bio": prof["bio"] if prof else "",
         "location": prof["location"] if prof else "",
         "favoriteTeam": prof["favorite_team"] if prof else "",
+        "favoriteTeamSlug": (prof["favorite_team_slug"] or "") if prof else "",
+        "favoriteTeamCrest": (prof["favorite_team_crest"] or "") if prof else "",
         "favoritePlayers": players if isinstance(players, list) else [],
         "avatar": prof["avatar"] if prof else None,
         "updatedAt": prof["updated_at"] if prof else None,
@@ -493,6 +498,8 @@ def db_update_profile(
     location: str,
     favorite_team: str,
     favorite_players: List[Dict[str, Any]],
+    favorite_team_slug: str = "",
+    favorite_team_crest: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Saves the editable profile details (not the photo); None if the account does not exist."""
     init_db()
@@ -506,10 +513,12 @@ def db_update_profile(
         conn.execute(
             """
             UPDATE user_profiles
-            SET bio = ?, location = ?, favorite_team = ?, favorite_players = ?, updated_at = ?
+            SET bio = ?, location = ?, favorite_team = ?, favorite_team_slug = ?, favorite_team_crest = ?,
+                favorite_players = ?, updated_at = ?
             WHERE email = ?
             """,
-            (bio, location, favorite_team, json.dumps(favorite_players), now, clean),
+            (bio, location, favorite_team, favorite_team_slug, favorite_team_crest,
+             json.dumps(favorite_players), now, clean),
         )
     return db_get_profile(clean)
 

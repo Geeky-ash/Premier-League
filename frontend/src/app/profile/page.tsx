@@ -10,6 +10,7 @@ import {
   MapPin,
   Newspaper,
   Pencil,
+  Search,
   Star,
   Trash2,
   UserRound,
@@ -18,13 +19,12 @@ import {
 import {
   ApiError,
   FavoritePlayerRef,
-  PlayerRecord,
+  GlobalSearchResponse,
   ProfileNewsGroup,
   ProfileNewsResponse,
   ProfileResponse,
   UserProfile,
-  fetchClubs,
-  fetchPlayers,
+  fetchGlobalSearch,
   fetchProfile,
   fetchProfileNews,
   removeAvatar,
@@ -32,7 +32,7 @@ import {
   updateProfile,
   uploadAvatar,
 } from "@/lib/api";
-import { getClubCrest } from "@/lib/logos";
+import { getGlobalClubCrest } from "@/lib/logos";
 import { AnalystSession, clearSession, loadSession, saveSession } from "@/lib/session";
 
 const MAX_PLAYERS = 10;
@@ -44,8 +44,13 @@ type FormState = {
   bio: string;
   location: string;
   favorite_team: string;
+  favorite_team_slug: string;
+  favorite_team_crest: string;
   favorite_players: FavoritePlayerRef[];
 };
+
+type SearchTeam = GlobalSearchResponse["teams"][number];
+type SearchPlayer = GlobalSearchResponse["players"][number];
 
 function formFrom(profile: UserProfile): FormState {
   return {
@@ -53,8 +58,81 @@ function formFrom(profile: UserProfile): FormState {
     bio: profile.bio,
     location: profile.location,
     favorite_team: profile.favoriteTeam,
+    favorite_team_slug: profile.favoriteTeamSlug ?? "",
+    favorite_team_crest: profile.favoriteTeamCrest ?? "",
     favorite_players: profile.favoritePlayers,
   };
+}
+
+const httpsOnly = (url?: string | null) => (url && url.startsWith("https://") ? url : "");
+
+/** "La Liga · Spain"; ESPN's catch-all "World Football" label is left out. */
+function teamMeta(t: SearchTeam): string {
+  return [t.league, t.country].filter((x) => x && x !== "World Football").join(" · ");
+}
+
+/** Worldwide clubs and players from /global/search, debounced, ignoring answers to older queries. */
+function useWorldSearch(query: string, enabled: boolean) {
+  const [result, setResult] = useState<GlobalSearchResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const q = query.trim();
+    if (!enabled || q.length < 2) {
+      setResult(null);
+      setLoading(false);
+      setError("");
+      return;
+    }
+    let stale = false;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      fetchGlobalSearch(q)
+        .then((res) => {
+          if (!stale) {
+            setResult(res);
+            setError("");
+          }
+        })
+        .catch(() => {
+          if (!stale) setError("Search is unavailable right now. Please try again in a moment.");
+        })
+        .finally(() => {
+          if (!stale) setLoading(false);
+        });
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query, enabled]);
+  return { result, loading, error };
+}
+
+function SmallImage({ src, alt, round }: { src: string; alt: string; round?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) {
+    return (
+      <span
+        className={`w-8 h-8 shrink-0 bg-cohere-soft-stone text-cohere-slate text-[10px] font-mono font-bold flex items-center justify-center ${round ? "rounded-full" : "rounded"}`}
+      >
+        {initials(alt)}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      width={32}
+      height={32}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={`w-8 h-8 shrink-0 ${round ? "rounded-full object-cover object-top bg-cohere-soft-stone" : "object-contain"}`}
+    />
+  );
 }
 
 /** Center-crops and shrinks an image file to a 256x256 JPEG data URL in the browser. */
@@ -164,8 +242,7 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
-  const [clubs, setClubs] = useState<string[]>([]);
-  const [players, setPlayers] = useState<PlayerRecord[]>([]);
+  const [teamQuery, setTeamQuery] = useState("");
   const [playerQuery, setPlayerQuery] = useState("");
   const [news, setNews] = useState<ProfileNewsResponse | null>(null);
   const [newsLoading, setNewsLoading] = useState(false);
@@ -217,28 +294,26 @@ export default function ProfilePage() {
       });
   }, [handleAuthFailure, loadNews]);
 
-  // Team and player lists are only needed while editing.
-  useEffect(() => {
-    if (!editing) return;
-    if (clubs.length === 0) fetchClubs().then(setClubs).catch(() => {});
-    if (players.length === 0) fetchPlayers().then(setPlayers).catch(() => {});
-  }, [editing, clubs.length, players.length]);
+  // Clubs and players from every league worldwide, searched as the user types.
+  const teamSearch = useWorldSearch(teamQuery, editing);
+  const playerSearch = useWorldSearch(playerQuery, editing);
+
+  const teamSuggestions = useMemo(() => (teamSearch.result?.teams ?? []).slice(0, 10), [teamSearch.result]);
 
   const playerSuggestions = useMemo(() => {
-    const q = playerQuery.trim().toLowerCase();
-    if (!form || q.length < 2) return [];
-    const chosen = new Set(form.favorite_players.map((p) => p.id));
+    if (!form) return [];
+    const chosen = new Set(form.favorite_players.map((p) => p.id.toLowerCase()));
     const seen = new Set<string>();
-    const out: PlayerRecord[] = [];
-    for (const p of players) {
-      const id = slugify(p.name);
-      if (chosen.has(id) || seen.has(id) || !p.name.toLowerCase().includes(q)) continue;
+    const out: SearchPlayer[] = [];
+    for (const p of playerSearch.result?.players ?? []) {
+      const id = p.id.toLowerCase();
+      if (!p.id || chosen.has(id) || seen.has(id)) continue;
       seen.add(id);
       out.push(p);
-      if (out.length >= 8) break;
+      if (out.length >= 10) break;
     }
     return out;
-  }, [playerQuery, players, form]);
+  }, [playerSearch.result, form]);
 
   const announce = (kind: "ok" | "error", text: string) => {
     setNotice({ kind, text });
@@ -253,6 +328,7 @@ export default function ProfilePage() {
   const startEditing = () => {
     if (!profile) return;
     setForm(formFrom(profile));
+    setTeamQuery("");
     setPlayerQuery("");
     setNotice(null);
     setEditing(true);
@@ -318,12 +394,23 @@ export default function ProfilePage() {
     }
   };
 
-  const addPlayer = (p: PlayerRecord) => {
-    if (!form || form.favorite_players.length >= MAX_PLAYERS) return;
+  const chooseTeam = (t: SearchTeam | null) => {
+    if (!form) return;
     setForm({
       ...form,
-      favorite_players: [...form.favorite_players, { id: slugify(p.name), name: p.name, club: p.club }],
+      favorite_team: t?.name ?? "",
+      favorite_team_slug: t?.slug ?? "",
+      favorite_team_crest: httpsOnly(t?.crest),
     });
+    setTeamQuery("");
+  };
+
+  const addPlayer = (p: SearchPlayer) => {
+    if (!form || form.favorite_players.length >= MAX_PLAYERS) return;
+    const ref: FavoritePlayerRef = { id: p.id.slice(0, 120), name: p.name, club: (p.club || "").slice(0, 80) };
+    const photo = httpsOnly(p.photo);
+    if (photo) ref.photo = photo;
+    setForm({ ...form, favorite_players: [...form.favorite_players, ref] });
     setPlayerQuery("");
   };
 
@@ -382,7 +469,8 @@ export default function ProfilePage() {
     );
   }
 
-  const teamSlug = profile.favoriteTeam ? slugify(profile.favoriteTeam) : "";
+  const teamSlug = profile.favoriteTeam ? profile.favoriteTeamSlug || slugify(profile.favoriteTeam) : "";
+  const teamCrest = profile.favoriteTeam ? profile.favoriteTeamCrest || getGlobalClubCrest(profile.favoriteTeam) : "";
   const starred = data?.favorites ?? [];
   const since = memberSince(profile.createdAt);
 
@@ -504,24 +592,63 @@ export default function ProfilePage() {
             <span className="block text-right text-[11px] font-mono text-cohere-slate">{form.bio.length}/280</span>
           </label>
 
-          <label className="block">
+          <div>
             <span className="text-xs font-mono uppercase tracking-wider text-cohere-slate">Favourite team</span>
-            <select
-              value={form.favorite_team}
-              onChange={(e) => setForm({ ...form, favorite_team: e.target.value })}
-              className="mt-1 w-full px-3 py-2 rounded border border-cohere-hairline text-sm bg-white focus:outline-none focus:ring-2 focus:ring-cohere-primary/30"
-            >
-              <option value="">No favourite team</option>
-              {form.favorite_team && !clubs.includes(form.favorite_team) && (
-                <option value={form.favorite_team}>{form.favorite_team}</option>
+            {form.favorite_team ? (
+              <div className="mt-2 flex items-center justify-between gap-3 px-3 py-2 rounded border border-cohere-hairline bg-cohere-soft-stone/50">
+                <span className="flex items-center gap-2 min-w-0">
+                  <SmallImage src={form.favorite_team_crest || getGlobalClubCrest(form.favorite_team)} alt={form.favorite_team} />
+                  <span className="text-sm font-medium text-cohere-ink truncate">{form.favorite_team}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => chooseTeam(null)}
+                  className="text-xs font-semibold text-cohere-slate hover:text-cohere-primary inline-flex items-center gap-1"
+                  aria-label="Clear favourite team"
+                >
+                  <X size={12} /> Clear
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs text-cohere-slate mt-1">No favourite team yet.</p>
+            )}
+            <div className="relative mt-2">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-cohere-slate pointer-events-none" />
+              <input
+                value={teamQuery}
+                onChange={(e) => setTeamQuery(e.target.value)}
+                placeholder={form.favorite_team ? "Search to change: any club or national team worldwide…" : "Search any club or national team worldwide…"}
+                className="w-full pl-9 pr-9 py-2 rounded border border-cohere-hairline text-sm focus:outline-none focus:ring-2 focus:ring-cohere-primary/30"
+                aria-label="Search teams"
+              />
+              {teamSearch.loading && (
+                <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-cohere-slate" />
               )}
-              {clubs.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </label>
+              {teamQuery.trim().length >= 2 && teamSuggestions.length > 0 && (
+                <ul className="absolute z-20 mt-1 w-full bg-white border border-cohere-hairline rounded shadow-lg max-h-72 overflow-auto">
+                  {teamSuggestions.map((t) => (
+                    <li key={t.slug + t.name}>
+                      <button
+                        type="button"
+                        onClick={() => chooseTeam(t)}
+                        className="w-full text-left px-3 py-2 text-sm hover:bg-cohere-soft-stone flex items-center gap-3"
+                      >
+                        <SmallImage src={httpsOnly(t.crest)} alt={t.name} />
+                        <span className="min-w-0">
+                          <span className="block font-medium text-cohere-ink truncate">{t.name}</span>
+                          {teamMeta(t) && <span className="block text-xs text-cohere-slate font-mono truncate">{teamMeta(t)}</span>}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            {teamSearch.error && <p className="text-xs text-[#8a2b17] mt-1">{teamSearch.error}</p>}
+            {teamQuery.trim().length >= 2 && !teamSearch.loading && !teamSearch.error && teamSearch.result && teamSuggestions.length === 0 && (
+              <p className="text-xs text-cohere-slate mt-1">No teams match “{teamQuery.trim()}”.</p>
+            )}
+          </div>
 
           <div>
             <span className="text-xs font-mono uppercase tracking-wider text-cohere-slate">
@@ -531,8 +658,14 @@ export default function ProfilePage() {
               {form.favorite_players.map((p) => (
                 <span
                   key={p.id}
-                  className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-cohere-soft-stone border border-cohere-hairline text-xs"
+                  className="inline-flex items-center gap-1.5 pl-1.5 pr-1.5 py-1 rounded-full bg-cohere-soft-stone border border-cohere-hairline text-xs"
                 >
+                  {p.photo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={p.photo} alt="" width={20} height={20} className="w-5 h-5 rounded-full object-cover object-top bg-white" />
+                  ) : (
+                    <span className="w-1.5" />
+                  )}
                   {p.name}
                   {p.club && <span className="text-cohere-slate">· {p.club}</span>}
                   <button
@@ -548,32 +681,40 @@ export default function ProfilePage() {
             </div>
             {form.favorite_players.length < MAX_PLAYERS && (
               <div className="relative mt-2">
+                <Search size={14} className="absolute left-3 top-[18px] -translate-y-1/2 text-cohere-slate pointer-events-none" />
                 <input
                   value={playerQuery}
                   onChange={(e) => setPlayerQuery(e.target.value)}
-                  placeholder={players.length ? "Search players by name…" : "Loading players…"}
-                  className="w-full px-3 py-2 rounded border border-cohere-hairline text-sm focus:outline-none focus:ring-2 focus:ring-cohere-primary/30"
+                  placeholder="Search any player in the world…"
+                  className="w-full pl-9 pr-9 py-2 rounded border border-cohere-hairline text-sm focus:outline-none focus:ring-2 focus:ring-cohere-primary/30"
                   aria-label="Search players to add"
                 />
-                {playerSuggestions.length > 0 && (
-                  <ul className="absolute z-20 mt-1 w-full bg-white border border-cohere-hairline rounded shadow-lg max-h-64 overflow-auto">
+                {playerSearch.loading && (
+                  <Loader2 size={14} className="absolute right-3 top-[18px] -translate-y-1/2 animate-spin text-cohere-slate" />
+                )}
+                {playerQuery.trim().length >= 2 && playerSuggestions.length > 0 && (
+                  <ul className="absolute z-20 mt-1 w-full bg-white border border-cohere-hairline rounded shadow-lg max-h-72 overflow-auto">
                     {playerSuggestions.map((p) => (
-                      <li key={`${p.player_id}-${p.name}`}>
+                      <li key={p.id}>
                         <button
                           type="button"
                           onClick={() => addPlayer(p)}
-                          className="w-full text-left px-3 py-2 text-sm hover:bg-cohere-soft-stone flex justify-between gap-3"
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-cohere-soft-stone flex items-center gap-3"
                         >
-                          <span className="font-medium text-cohere-ink">{p.name}</span>
-                          <span className="text-xs text-cohere-slate font-mono">
-                            {p.club} · {p.position}
+                          <SmallImage src={httpsOnly(p.photo)} alt={p.name} round />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-cohere-ink truncate">{p.name}</span>
+                            <span className="block text-xs text-cohere-slate font-mono truncate">
+                              {[p.club, p.position, p.country].filter(Boolean).join(" · ")}
+                            </span>
                           </span>
                         </button>
                       </li>
                     ))}
                   </ul>
                 )}
-                {playerQuery.trim().length >= 2 && players.length > 0 && playerSuggestions.length === 0 && (
+                {playerSearch.error && <p className="text-xs text-[#8a2b17] mt-1">{playerSearch.error}</p>}
+                {playerQuery.trim().length >= 2 && !playerSearch.loading && !playerSearch.error && playerSearch.result && playerSuggestions.length === 0 && (
                   <p className="text-xs text-cohere-slate mt-1">No players match “{playerQuery.trim()}”.</p>
                 )}
               </div>
@@ -611,7 +752,7 @@ export default function ProfilePage() {
                 className="mt-3 flex items-center gap-3 p-3 rounded border border-cohere-hairline hover:bg-cohere-soft-stone transition-colors"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={getClubCrest(profile.favoriteTeam)} alt="" width={40} height={40} className="w-10 h-10 object-contain" />
+                <img src={teamCrest} alt="" width={40} height={40} className="w-10 h-10 object-contain" />
                 <div>
                   <p className="font-display font-bold text-cohere-primary">{profile.favoriteTeam}</p>
                   <p className="text-[11px] font-mono text-cohere-slate">Open team page →</p>
@@ -637,8 +778,14 @@ export default function ProfilePage() {
                       href={`/player/${encodeURIComponent(p.id)}`}
                       className="flex items-center justify-between gap-2 px-3 py-2 rounded border border-cohere-hairline hover:bg-cohere-soft-stone text-sm"
                     >
-                      <span className="font-medium text-cohere-ink">{p.name}</span>
-                      <span className="text-[11px] font-mono text-cohere-slate">{p.club}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        {p.photo && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={p.photo} alt="" width={24} height={24} className="w-6 h-6 rounded-full object-cover object-top bg-cohere-soft-stone shrink-0" />
+                        )}
+                        <span className="font-medium text-cohere-ink truncate">{p.name}</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-cohere-slate truncate">{p.club}</span>
                     </Link>
                   </li>
                 ))}

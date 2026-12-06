@@ -202,21 +202,28 @@ class H2HResponse(BaseModel):
 # --- Season Leaderboards Schemas ---
 class LeaderboardPlayer(BaseModel):
     rank: int
-    player_id: int
+    # Dataset (detailed Premier League) rows carry player_id/age/minutes; live world-league rows
+    # carry espn ids instead, so those fields are optional.
+    player_id: Optional[int] = None
     name: str
     club: str
-    position: str
-    age: int
+    position: str = ""
+    age: Optional[int] = None
     stat_name: str
     stat_value: float
-    per_90_value: float
+    per_90_value: float = 0.0
     appearances: int
-    minutes_played: int
+    minutes_played: Optional[int] = None
     goals: int = 0
     assists: int = 0
     yellow_cards: int = 0
     red_cards: int = 0
     market_value_eur_m: float = 0.0
+    # Live world-league rows only
+    player_slug: Optional[str] = None
+    team_logo: Optional[str] = None
+    league: Optional[str] = None
+    per_game_value: Optional[float] = None
 
 
 class LeaderboardsResponse(BaseModel):
@@ -224,6 +231,10 @@ class LeaderboardsResponse(BaseModel):
     leaders: List[LeaderboardPlayer]
     season: Optional[str] = None
     data_source: Optional[str] = None
+    league: Optional[str] = None
+    league_name: Optional[str] = None
+    live: bool = False
+    unavailable_leagues: List[str] = []
 
 
 # --- Alert System Schemas ---

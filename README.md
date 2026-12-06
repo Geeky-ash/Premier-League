@@ -51,7 +51,7 @@ All 17 application pages have been rebuilt to match our Google Stitch design spe
 | Opposition Conceded Analytics (`/opposition`) | Season Statistical Leaders (`/leaderboards`) |
 | :---: | :---: |
 | ![Opposition Analytics](screenshots/new_ui/10_opposition_analytics.png) | ![Leaderboards](screenshots/new_ui/11_leaderboards.png) |
-| *Defensive concession positional heatmaps and vulnerable pitch zones* | *Ranked 2025/26 leaderboards across goals, assists, minutes, cards, and market value* |
+| *Defensive concession positional heatmaps and vulnerable pitch zones* | *Live goal/assist leaders for 21 leagues and European cups worldwide, plus the detailed 2025/26 Premier League table (minutes, cards, market value)* |
 
 | Minimal Authentication Terminal (`/auth` & `/login`) |
 | :---: |
@@ -68,9 +68,10 @@ Not every feature runs on real data. `GET /api/v1/health` returns the same table
 | :--- | :--- |
 | Match Outcome Predictor, Head-to-Head records | **Real** — Premier League results 2019/20 onward from [football-data.co.uk](https://www.football-data.co.uk/) |
 | Live scores, standings, lineups, news | **Real** — ESPN public endpoints and RSS feeds |
-| Players, transfer values, Transfer Predictor, Scouting Studio, Comparison, Leaderboards, per-match player logs | **Real** — Premier League 2019/20–2025/26 appearances (minutes, goals, assists, cards, starts) and Transfermarkt market values from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (`data_ingestion/fetch_real_players.py`) |
+| Players, transfer values, Transfer Predictor, Scouting Studio, Comparison, the detailed Premier League leaderboard, per-match player logs | **Real** — Premier League 2019/20–2025/26 appearances (minutes, goals, assists, cards, starts) and Transfermarkt market values from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (`data_ingestion/fetch_real_players.py`) |
 | Opposition analytics | **Real** — goals and assists conceded by the scorer's position and the opponent's formation (transfermarkt-datasets), plus shots and corners conceded (football-data.co.uk) |
 | Substitution simulation | **Heuristic** — a fatigue formula that ignores which players are swapped |
+| Worldwide leaderboards (`/leaderboards` league selector) | **Live** — current-season top scorers and assist providers per competition from ESPN's public statistics feed (`backend/services/world_leaderboards.py`, cached 30 minutes); “All leagues” merges the 18 domestic leagues |
 | League / team / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
 
 Pages that run on heuristics show a "Demo data" banner in the UI; today that is only the Substitution simulation.
@@ -146,7 +147,7 @@ A rejected run restores every file and fails the workflow, so GitHub emails the 
 - Profile photo: the browser crops and shrinks it to 256x256 before upload; the backend accepts only JPEG,
   PNG or WebP up to 200 KB whose bytes match the declared type (`PUT`/`DELETE /api/v1/profile/avatar`).
   Photos are stored in the database, since free hosts such as Render have no lasting disk.
-- Favourite team (any club in the dataset) and up to 10 favourite players, chosen by search.
+- Favourite team (any club or national team worldwide) and up to 10 favourite players from any league, chosen by live search (`/api/v1/global/search`); the team's crest and page link are saved with it.
 - **Your news**: the latest headlines about the favourite team and each favourite player
   (`GET /api/v1/profile/news`), from a Google News search per subject, cached for 15 minutes, ranked so
   headlines naming the club or player come first. If the search fails, the general live feed is
@@ -287,7 +288,7 @@ All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **104 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, personalised news), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **118 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, worldwide favourites, personalised news), worldwide leaderboards (ESPN parsing, ranking, league selection), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash

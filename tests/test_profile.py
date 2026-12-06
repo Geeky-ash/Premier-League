@@ -71,6 +71,46 @@ def test_update_profile_saves_details_and_dedupes_players(client, user):
     assert client.get("/api/v1/auth/me", headers=user["headers"]).json()["session"]["name"] == "Gooner Fan"
 
 
+def test_profile_saves_worldwide_team_and_players(client, user):
+    body = {
+        "name": "Fan",
+        "favorite_team": "Boca Juniors",
+        "favorite_team_slug": "boca-juniors",
+        "favorite_team_crest": "https://a.espncdn.com/i/teamlogos/soccer/500/5.png",
+        "favorite_players": [
+            {"id": "espn-231050-raphinha", "name": "Raphinha", "club": "Barcelona",
+             "photo": "https://a.espncdn.com/i/headshots/soccer/players/full/231050.png"},
+            {"id": "espn-1234567890-a-very-long-worldwide-player-name-from-the-search-index", "name": "Long Name"},
+        ],
+    }
+    res = client.put("/api/v1/profile", headers=user["headers"], json=body)
+    assert res.status_code == 200, res.text
+    profile = client.get("/api/v1/profile", headers=user["headers"]).json()["profile"]
+    assert profile["favoriteTeam"] == "Boca Juniors" and profile["favoriteTeamSlug"] == "boca-juniors"
+    assert profile["favoriteTeamCrest"].endswith("/5.png")
+    assert profile["favoritePlayers"][0]["photo"].endswith("/231050.png")
+    assert "photo" not in profile["favoritePlayers"][1]
+
+    # Clearing the team also clears its crest and link
+    client.put("/api/v1/profile", headers=user["headers"], json={**body, "favorite_team": ""})
+    profile = client.get("/api/v1/profile", headers=user["headers"]).json()["profile"]
+    assert profile["favoriteTeam"] == "" and profile["favoriteTeamSlug"] == "" and profile["favoriteTeamCrest"] == ""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "ok", "favorite_team": "X", "favorite_team_crest": "javascript:alert(1)"},
+        {"name": "ok", "favorite_team": "X", "favorite_team_crest": "http://insecure.example/x.png"},
+        {"name": "ok", "favorite_team": "X", "favorite_team_slug": "Bad Slug/../"},
+        {"name": "ok", "favorite_players": [{"id": "p", "name": "P", "photo": "data:image/png;base64,AAAA"}]},
+    ],
+    ids=["script-crest", "http-crest", "bad-slug", "data-photo"],
+)
+def test_profile_rejects_unsafe_team_and_player_links(client, user, body):
+    assert client.put("/api/v1/profile", headers=user["headers"], json=body).status_code == 422
+
+
 @pytest.mark.parametrize(
     "body",
     [

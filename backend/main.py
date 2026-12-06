@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import joblib
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sklearn.metrics.pairwise import euclidean_distances
 
 from backend.schemas import (
@@ -1393,12 +1393,76 @@ LEADERBOARD_CATEGORIES: Dict[str, str] = {
 }
 
 
+@app.get("/api/v1/leaderboards/leagues")
+def get_leaderboard_leagues():
+    """Competitions the leaderboards cover, and the categories each mode supports."""
+    from backend.services.world_leaderboards import WORLD_CATEGORIES, WORLD_LEAGUES
+    return {
+        "detailed": {
+            "id": "premier-league-detailed",
+            "name": "Premier League (detailed)",
+            "categories": list(LEADERBOARD_CATEGORIES),
+        },
+        "live_categories": list(WORLD_CATEGORIES),
+        "leagues": [{"slug": "all", "name": "All leagues", "region": "World", "kind": "all"}]
+        + [{k: l[k] for k in ("slug", "name", "region", "kind")} for l in WORLD_LEAGUES],
+    }
+
+
+def _world_leaderboard_response(league: str, category: str, limit: int) -> LeaderboardsResponse:
+    from backend.services.world_leaderboards import ALL_LEAGUES_SLUG, LEAGUES_BY_SLUG, WORLD_CATEGORIES, world_leaderboard
+
+    if league != ALL_LEAGUES_SLUG and league not in LEAGUES_BY_SLUG:
+        raise HTTPException(status_code=400, detail=f"Unknown league '{league}'.")
+    if category not in WORLD_CATEGORIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Live league leaderboards rank {', '.join(WORLD_CATEGORIES)}; '{category}' needs the detailed Premier League table.",
+        )
+    res = world_leaderboard(league, category, limit)
+    if not res["leaders"] and res["unavailable_leagues"]:
+        raise HTTPException(status_code=503, detail="Live league statistics are unavailable right now. Please try again shortly.")
+    leaders = []
+    for rank_idx, p in enumerate(res["leaders"], start=1):
+        value = float(p[category])
+        leaders.append(LeaderboardPlayer(
+            rank=rank_idx,
+            name=p["name"],
+            club=p["club"],
+            stat_name=category.upper().replace("_", " "),
+            stat_value=value,
+            appearances=p["appearances"],
+            goals=p["goals"],
+            assists=p["assists"],
+            player_slug=p["player_slug"],
+            team_logo=p["team_logo"] or None,
+            league=p["league"],
+            per_game_value=round(value / p["appearances"], 2) if p["appearances"] else None,
+        ))
+    return LeaderboardsResponse(
+        stat_category=category.upper().replace("_", " "),
+        leaders=leaders,
+        season=res["season"],
+        data_source="ESPN live league statistics (current season)",
+        league=league,
+        league_name=res["league_name"],
+        live=True,
+        unavailable_leagues=res["unavailable_leagues"],
+    )
+
+
 @app.get("/api/v1/leaderboards", response_model=LeaderboardsResponse)
 async def get_season_leaderboards(
     category: str = Query("goals", description=", ".join(LEADERBOARD_CATEGORIES)),
     limit: int = Query(15, ge=5, le=50),
+    league: Optional[str] = Query(
+        None,
+        description="Omit for the detailed Premier League table; 'all' or a league slug for live current-season leaders.",
+    ),
 ):
-    """Ranked leaders of the latest real Premier League season (ties broken by fewer minutes)."""
+    """Ranked leaders: the detailed Premier League dataset by default, or live leaders of any covered league."""
+    if league and league.lower().strip() != "premier-league-detailed":
+        return await asyncio.to_thread(_world_leaderboard_response, league.lower().strip(), category.lower().strip(), limit)
     players_df = ml_artifacts.get("players_df")
     if players_df is None:
         raise HTTPException(status_code=500, detail="Player dataset not loaded")
@@ -1446,6 +1510,8 @@ async def get_season_leaderboards(
         leaders=leaders,
         season=str(df["season_label"].iloc[0]) if "season_label" in df.columns and len(df) else None,
         data_source=PLAYER_DATA_SOURCE,
+        league="premier-league-detailed",
+        league_name="Premier League",
     )
 
 
@@ -2004,10 +2070,25 @@ _AVATAR_SIGNATURES = {
 }
 
 
+def _https_image_url(value: str) -> str:
+    """Crest and photo links come from the worldwide search; only plain https:// URLs are kept."""
+    v = (value or "").strip()
+    if v and not re.fullmatch(r"https://[^\s\"'<>]+", v):
+        raise ValueError("Image links must be https:// URLs")
+    return v
+
+
 class FavoritePlayer(BaseModel):
-    id: str = Field(..., min_length=1, max_length=60)
+    # Dataset slugs ("bukayo-saka") or worldwide ESPN ids ("espn-231050-raphinha").
+    id: str = Field(..., min_length=1, max_length=120)
     name: str = Field(..., min_length=1, max_length=120)
     club: str = Field("", max_length=80)
+    photo: str = Field("", max_length=400)
+
+    @field_validator("photo")
+    @classmethod
+    def _check_photo(cls, v: str) -> str:
+        return _https_image_url(v)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -2015,7 +2096,14 @@ class ProfileUpdateRequest(BaseModel):
     bio: str = Field("", max_length=280)
     location: str = Field("", max_length=80)
     favorite_team: str = Field("", max_length=80)
+    favorite_team_slug: str = Field("", max_length=120, pattern=r"^[a-z0-9-]*$")
+    favorite_team_crest: str = Field("", max_length=400)
     favorite_players: List[FavoritePlayer] = Field(default_factory=list, max_length=MAX_FAVORITE_PLAYERS)
+
+    @field_validator("favorite_team_crest")
+    @classmethod
+    def _check_crest(cls, v: str) -> str:
+        return _https_image_url(v)
 
 
 class AvatarUploadRequest(BaseModel):
@@ -2075,14 +2163,21 @@ def api_update_profile(req: ProfileUpdateRequest, user_email: str = Depends(get_
         key = p.id.strip().lower()
         if key and key not in seen:
             seen.add(key)
-            players.append({"id": p.id.strip(), "name": p.name.strip(), "club": p.club.strip()})
+            entry = {"id": p.id.strip(), "name": p.name.strip(), "club": p.club.strip()}
+            if p.photo:
+                entry["photo"] = p.photo
+            players.append(entry)
+    team = req.favorite_team.strip()
     profile = db_update_profile(
         user_email,
         name=name,
         bio=req.bio.strip(),
         location=req.location.strip(),
-        favorite_team=req.favorite_team.strip(),
+        favorite_team=team,
         favorite_players=players,
+        # A team typed without a pick from the search keeps no stale crest or link.
+        favorite_team_slug=req.favorite_team_slug if team else "",
+        favorite_team_crest=req.favorite_team_crest if team else "",
     )
     if not profile:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in required")

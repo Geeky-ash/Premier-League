@@ -124,10 +124,15 @@ def test_profile_round_trip(engine):
     db.db_create_user("fan@example.com", "Fan", "hash")
     empty = db.db_get_profile("FAN@example.com")
     assert empty["favoriteTeam"] == "" and empty["favoritePlayers"] == [] and empty["avatar"] is None
+    assert empty["favoriteTeamSlug"] == "" and empty["favoriteTeamCrest"] == ""
 
     players = [{"id": "bukayo-saka", "name": "Bukayo Saka", "club": "Arsenal"}]
     saved = db.db_update_profile("fan@example.com", "Gooner", "bio", "London", "Arsenal", players)
     assert saved["name"] == "Gooner" and saved["favoritePlayers"] == players
+
+    world = db.db_update_profile("fan@example.com", "Gooner", "bio", "London", "Flamengo", players,
+                                 favorite_team_slug="flamengo", favorite_team_crest="https://x/flamengo.png")
+    assert world["favoriteTeamSlug"] == "flamengo" and world["favoriteTeamCrest"] == "https://x/flamengo.png"
 
     assert db.db_set_avatar("fan@example.com", "data:image/png;base64,AAAA") is True
     db.db_update_profile("fan@example.com", "Gooner", "new bio", "London", "Arsenal", players)

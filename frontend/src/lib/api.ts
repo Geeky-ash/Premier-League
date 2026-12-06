@@ -381,21 +381,27 @@ export interface H2HResponse {
 /* ── Leaderboards ── */
 export interface LeaderboardPlayer {
   rank: number;
-  player_id: number;
+  /** Present on detailed Premier League rows; live world-league rows use player_slug instead. */
+  player_id?: number | null;
   name: string;
   club: string;
   position: string;
-  age: number;
+  age?: number | null;
   stat_name: string;
   stat_value: number;
   per_90_value: number;
   appearances: number;
-  minutes_played: number;
+  minutes_played?: number | null;
   goals?: number;
   assists?: number;
   yellow_cards?: number;
   red_cards?: number;
   market_value_eur_m?: number;
+  /** Live world-league rows: "espn-<id>-<name>", usable with /player/[id]. */
+  player_slug?: string | null;
+  team_logo?: string | null;
+  league?: string | null;
+  per_game_value?: number | null;
 }
 
 export interface LeaderboardsResponse {
@@ -403,6 +409,10 @@ export interface LeaderboardsResponse {
   leaders: LeaderboardPlayer[];
   season?: string | null;
   data_source?: string | null;
+  league?: string | null;
+  league_name?: string | null;
+  live?: boolean;
+  unavailable_leagues?: string[];
 }
 
 /* ── Core API Client Methods ── */
@@ -507,10 +517,43 @@ export async function fetchH2H(homeTeam: string, awayTeam: string): Promise<H2HR
   return res.json();
 }
 
-export async function fetchLeaderboards(category: string = "goals", limit: number = 15): Promise<LeaderboardsResponse> {
-  const res = await fetch(`${API_BASE}/leaderboards?category=${encodeURIComponent(category)}&limit=${limit}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch leaderboards");
+export async function fetchLeaderboards(
+  category: string = "goals",
+  limit: number = 15,
+  league?: string
+): Promise<LeaderboardsResponse> {
+  const leagueParam = league ? `&league=${encodeURIComponent(league)}` : "";
+  const res = await fetch(
+    `${API_BASE}/leaderboards?category=${encodeURIComponent(category)}&limit=${limit}${leagueParam}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw await apiError(res, "Failed to fetch leaderboards");
   return res.json();
+}
+
+export interface LeaderboardLeague {
+  slug: string;
+  name: string;
+  region: string;
+  kind: "all" | "league" | "cup";
+}
+
+export interface LeaderboardLeaguesResponse {
+  detailed: { id: string; name: string; categories: string[] };
+  live_categories: string[];
+  leagues: LeaderboardLeague[];
+}
+
+export async function fetchLeaderboardLeagues(): Promise<LeaderboardLeaguesResponse> {
+  const res = await fetch(`${API_BASE}/leaderboards/leagues`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Failed to fetch leagues");
+  return res.json();
+}
+
+/** ESPN headshot for a live leaderboard row ("espn-<id>-<name>"), or null. */
+export function espnHeadshot(playerSlug?: string | null): string | null {
+  const m = /^espn-(\d+)-/.exec(playerSlug || "");
+  return m ? `https://a.espncdn.com/i/headshots/soccer/players/full/${m[1]}.png` : null;
 }
 
 export interface AlertsStatusResponse {
@@ -1187,10 +1230,12 @@ export async function fetchLiveMatchPreview(
 /* ── User profile ── */
 
 export interface FavoritePlayerRef {
-  /** Player slug used by /player/[id], e.g. "bukayo-saka". */
+  /** Player id used by /player/[id]: a dataset slug ("bukayo-saka") or an ESPN id ("espn-231050-raphinha"). */
   id: string;
   name: string;
   club: string;
+  /** https:// photo URL from the worldwide search, when it had one. */
+  photo?: string;
 }
 
 export interface UserProfile {
@@ -1202,6 +1247,9 @@ export interface UserProfile {
   bio: string;
   location: string;
   favoriteTeam: string;
+  /** Team page slug (/team/[slug]) and crest URL saved with a team picked from the worldwide search. */
+  favoriteTeamSlug: string;
+  favoriteTeamCrest: string;
   favoritePlayers: FavoritePlayerRef[];
   /** data: URL of the profile photo, or null. */
   avatar: string | null;
@@ -1273,6 +1321,8 @@ export async function updateProfile(payload: {
   bio: string;
   location: string;
   favorite_team: string;
+  favorite_team_slug: string;
+  favorite_team_crest: string;
   favorite_players: FavoritePlayerRef[];
 }): Promise<ProfileResponse> {
   const res = await profileFetch(`${API_BASE}/profile`, {
