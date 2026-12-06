@@ -266,7 +266,7 @@ docker compose up --build
 ```
 
 ### 5. Deploying to the internet
-Backend on Render (Docker + persistent disk, defined in [`render.yaml`](render.yaml)), frontend on Vercel. Step-by-step instructions, including the environment variables and a single-server Docker Compose alternative, are in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.yaml)), accounts in a free Neon PostgreSQL database (`DATABASE_URL`; SQLite is used when it is not set), frontend on Vercel. Step-by-step instructions are in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
 ---
 
@@ -276,7 +276,7 @@ Backend on Render (Docker + persistent disk, defined in [`render.yaml`](render.y
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **83 / 83 passed** covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting and the CORS origin regex, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **85 passed** locally (plus 4 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash

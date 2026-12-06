@@ -4,8 +4,9 @@ services:
   - type: web
     name: premier-league-api
     runtime: docker
-    # Starter (512 MB) fits: the backend peaks around 360 MB. A persistent disk needs a paid plan.
-    plan: starter
+    # Free plan: 512 MB is enough (the backend peaks around 360 MB). It sleeps after 15 minutes
+    # without traffic (the next request takes ~1 minute) and has no persistent disk.
+    plan: free
     # Closest Render region to India; change to oregon / ohio / virginia / frankfurt if your users are elsewhere.
     region: singapore
     dockerfilePath: ./backend/Dockerfile
@@ -21,14 +22,13 @@ services:
         - data/**
         - requirements.txt
         - render.yaml
-    # User accounts, favorites and alert rules (SQLite) must survive redeploys.
-    disk:
-      name: app-state
-      mountPath: /var/data
-      sizeGB: 1
+    # No disk on the free plan, so accounts, favorites and alert rules live in a free Neon Postgres
+    # database (DATABASE_URL). Without it they fall back to SQLite inside the container and are reset
+    # whenever the service restarts, sleeps or redeploys.
     envVars:
-      - key: APP_DB_PATH
-        value: /var/data/app_state.db
+      # Neon connection string, e.g. postgresql://user:password@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
       - key: AUTH_SECRET_KEY
         generateValue: true
       # Render's proxy appends the caller's address to X-Forwarded-For; rate limits key on it.

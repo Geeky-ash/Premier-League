@@ -206,9 +206,14 @@ async def lifespan(app: FastAPI):
     ml_artifacts["scouting"] = safe_load_artifact("scouting", scouting_path, retrain_scouting)
     logger.info("Loaded scouting_kmeans.joblib")
 
-    # Initialize SQLite persistence DB & start background live foul poller
+    # Initialize the app-state database (Postgres via DATABASE_URL, else SQLite) & start the foul poller.
+    # An unreachable database must not take down scores and predictions: account and alert endpoints
+    # retry the connection on their next call.
     from backend.services.database import init_db
-    init_db()
+    try:
+        init_db()
+    except Exception as exc:
+        logger.error("App-state database unavailable at startup (will retry on use): %s", exc)
 
     stop_poller = asyncio.Event()
 
@@ -348,6 +353,7 @@ PLAYER_DATA_SOURCE = "transfermarkt-datasets (CC0)"
 @app.get("/api/v1/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
     """Returns microservice health and loaded model status."""
+    from backend.services.database import account_storage_engine
     return HealthResponse(
         status="healthy",
         version="1.0.0",
@@ -360,6 +366,7 @@ async def health_check() -> HealthResponse:
             "matches_data": "matches_df" in ml_artifacts,
         },
         data_provenance=DATA_PROVENANCE,
+        account_storage=account_storage_engine(),
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
 

@@ -10,6 +10,7 @@ class HealthResponse(BaseModel):
     version: str = "1.0.0"
     models_loaded: Dict[str, bool]
     data_provenance: Optional[Dict[str, str]] = None
+    account_storage: Optional[str] = None  # "postgresql" (persistent) or "sqlite"
     timestamp: str
 
 
