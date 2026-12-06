@@ -3,6 +3,7 @@ import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import MainContentWrapper from "@/components/MainContentWrapper";
+import ServerWakeBanner from "@/components/ServerWakeBanner";
 
 export const metadata: Metadata = {
   title: "PlayerStats Enterprise // Premier League & Worldwide Football Intelligence",
@@ -31,6 +32,7 @@ export default function RootLayout({
         <Navbar />
         <MainContentWrapper>{children}</MainContentWrapper>
         <Footer />
+        <ServerWakeBanner />
       </body>
     </html>
   );

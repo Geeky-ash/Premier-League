@@ -7132,6 +7132,52 @@ def _load_csv_players_catalog() -> List[Dict[str, Any]]:
         return []
 
 
+CURATED_PLAYERS: List[Dict[str, Any]] = [
+    {"id": "kylian-mbappe", "name": "Kylian Mbappé", "position": "Forward", "club": "Real Madrid", "country": "France", "photo": "https://images.fotmob.com/image_resources/playerimages/737066.png"},
+    {"id": "jude-bellingham", "name": "Jude Bellingham", "position": "Midfielder", "club": "Real Madrid", "country": "England", "photo": "https://images.fotmob.com/image_resources/playerimages/1077894.png"},
+    {"id": "lamine-yamal", "name": "Lamine Yamal", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "photo": "https://images.fotmob.com/image_resources/playerimages/1504106.png"},
+    {"id": "vinicius-junior", "name": "Vinícius Júnior", "position": "Forward", "club": "Real Madrid", "country": "Brazil", "photo": "https://images.fotmob.com/image_resources/playerimages/846035.png"},
+    {"id": "harry-kane", "name": "Harry Kane", "position": "Forward", "club": "Bayern Munich", "country": "England", "photo": "https://images.fotmob.com/image_resources/playerimages/208443.png"},
+    {"id": "lionel-messi", "name": "Lionel Messi", "position": "Forward", "club": "Inter Miami", "country": "Argentina", "photo": "https://images.fotmob.com/image_resources/playerimages/30981.png"},
+    {"id": "cristiano-ronaldo", "name": "Cristiano Ronaldo", "position": "Forward", "club": "Al Nassr", "country": "Portugal", "photo": "https://images.fotmob.com/image_resources/playerimages/30893.png"},
+    {"id": "robert-lewandowski", "name": "Robert Lewandowski", "position": "Forward", "club": "FC Barcelona", "country": "Poland", "photo": "https://images.fotmob.com/image_resources/playerimages/154297.png"},
+    {"id": "antoine-griezmann", "name": "Antoine Griezmann", "position": "Forward", "club": "Atlético Madrid", "country": "France", "photo": "https://images.fotmob.com/image_resources/playerimages/166444.png"},
+    {"id": "lautaro-martinez", "name": "Lautaro Martínez", "position": "Forward", "club": "Inter Milan", "country": "Argentina", "photo": "https://images.fotmob.com/image_resources/playerimages/735624.png"},
+    {"id": "victor-osimhen", "name": "Victor Osimhen", "position": "Forward", "club": "Galatasaray", "country": "Nigeria", "photo": "https://images.fotmob.com/image_resources/playerimages/754157.png"},
+    {"id": "khvicha-kvaratskhelia", "name": "Khvicha Kvaratskhelia", "position": "Forward", "club": "Napoli", "country": "Georgia", "photo": "https://images.fotmob.com/image_resources/playerimages/1020286.png"},
+    {"id": "pedri", "name": "Pedri", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "photo": "https://images.fotmob.com/image_resources/playerimages/1082729.png"},
+    {"id": "rodrygo", "name": "Rodrygo", "position": "Forward", "club": "Real Madrid", "country": "Brazil", "photo": "https://images.fotmob.com/image_resources/playerimages/896173.png"},
+    {"id": "jamal-musiala", "name": "Jamal Musiala", "position": "Midfielder", "club": "Bayern Munich", "country": "Germany", "photo": "https://images.fotmob.com/image_resources/playerimages/1138243.png"},
+    {"id": "florian-wirtz", "name": "Florian Wirtz", "position": "Midfielder", "club": "Bayer Leverkusen", "country": "Germany", "photo": "https://images.fotmob.com/image_resources/playerimages/1149467.png"},
+    {"id": "federico-valverde", "name": "Federico Valverde", "position": "Midfielder", "club": "Real Madrid", "country": "Uruguay", "photo": "https://images.fotmob.com/image_resources/playerimages/857835.png"},
+    {"id": "xavi-simons", "name": "Xavi Simons", "position": "Midfielder", "club": "RB Leipzig", "country": "Netherlands", "photo": "https://images.fotmob.com/image_resources/playerimages/1103498.png"},
+    {"id": "alphonso-davies", "name": "Alphonso Davies", "position": "Defender", "club": "Bayern Munich", "country": "Canada", "photo": "https://images.fotmob.com/image_resources/playerimages/802498.png"},
+    {"id": "erling-haaland", "name": "Erling Haaland", "position": "Attacker", "club": "Manchester City", "country": "Norway", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p223094.png"},
+    {"id": "bukayo-saka", "name": "Bukayo Saka", "position": "Attacker", "club": "Arsenal", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p223340.png"},
+    {"id": "cole-palmer", "name": "Cole Palmer", "position": "Midfielder", "club": "Chelsea", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p244851.png"},
+    {"id": "mohamed-salah", "name": "Mohamed Salah", "position": "Attacker", "club": "Liverpool", "country": "Egypt", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p118748.png"},
+    {"id": "declan-rice", "name": "Declan Rice", "position": "Midfielder", "club": "Arsenal", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p204480.png"},
+    {"id": "alexander-isak", "name": "Alexander Isak", "position": "Attacker", "club": "Newcastle United", "country": "Sweden", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p219168.png"},
+    {"id": "martin-odegaard", "name": "Martin Ødegaard", "position": "Midfielder", "club": "Arsenal", "country": "Norway", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p184029.png"},
+    {"id": "phil-foden", "name": "Phil Foden", "position": "Midfielder", "club": "Manchester City", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p209244.png"},
+    {"id": "bruno-fernandes", "name": "Bruno Fernandes", "position": "Midfielder", "club": "Manchester United", "country": "Portugal", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p141746.png"},
+]
+
+
+def _name_key(name: str) -> str:
+    import unicodedata
+    norm = unicodedata.normalize("NFD", name or "")
+    return "".join(c for c in norm if unicodedata.category(c) != "Mn").lower().strip()
+
+
+_CURATED_PHOTOS = {_name_key(p["name"]): p["photo"] for p in CURATED_PLAYERS if p.get("photo")}
+
+
+def curated_player_photo(name: str) -> str:
+    """A photo for a well-known player from the curated list the search uses; '' if none."""
+    return _CURATED_PHOTOS.get(_name_key(name), "")
+
+
 def search_global_entities(query: str) -> Dict[str, Any]:
     """Searches ALL football players & clubs worldwide (live ESPN directory + full CSV dataset + curated aliases)."""
     q = query.strip().lower()
@@ -7150,36 +7196,7 @@ def search_global_entities(query: str) -> Dict[str, Any]:
         logger.debug("ESPN live search fallback for '%s': %s", query, exc)
 
     # 2. Local curated + CSV full dataset players (ensures deterministic coverage + aliases)
-    curated_players = [
-        {"id": "kylian-mbappe", "name": "Kylian Mbappé", "position": "Forward", "club": "Real Madrid", "country": "France", "photo": "https://images.fotmob.com/image_resources/playerimages/737066.png"},
-        {"id": "jude-bellingham", "name": "Jude Bellingham", "position": "Midfielder", "club": "Real Madrid", "country": "England", "photo": "https://images.fotmob.com/image_resources/playerimages/1077894.png"},
-        {"id": "lamine-yamal", "name": "Lamine Yamal", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "photo": "https://images.fotmob.com/image_resources/playerimages/1504106.png"},
-        {"id": "vinicius-junior", "name": "Vinícius Júnior", "position": "Forward", "club": "Real Madrid", "country": "Brazil", "photo": "https://images.fotmob.com/image_resources/playerimages/846035.png"},
-        {"id": "harry-kane", "name": "Harry Kane", "position": "Forward", "club": "Bayern Munich", "country": "England", "photo": "https://images.fotmob.com/image_resources/playerimages/208443.png"},
-        {"id": "lionel-messi", "name": "Lionel Messi", "position": "Forward", "club": "Inter Miami", "country": "Argentina", "photo": "https://images.fotmob.com/image_resources/playerimages/30981.png"},
-        {"id": "cristiano-ronaldo", "name": "Cristiano Ronaldo", "position": "Forward", "club": "Al Nassr", "country": "Portugal", "photo": "https://images.fotmob.com/image_resources/playerimages/30893.png"},
-        {"id": "robert-lewandowski", "name": "Robert Lewandowski", "position": "Forward", "club": "FC Barcelona", "country": "Poland", "photo": "https://images.fotmob.com/image_resources/playerimages/154297.png"},
-        {"id": "antoine-griezmann", "name": "Antoine Griezmann", "position": "Forward", "club": "Atlético Madrid", "country": "France", "photo": "https://images.fotmob.com/image_resources/playerimages/166444.png"},
-        {"id": "lautaro-martinez", "name": "Lautaro Martínez", "position": "Forward", "club": "Inter Milan", "country": "Argentina", "photo": "https://images.fotmob.com/image_resources/playerimages/735624.png"},
-        {"id": "victor-osimhen", "name": "Victor Osimhen", "position": "Forward", "club": "Galatasaray", "country": "Nigeria", "photo": "https://images.fotmob.com/image_resources/playerimages/754157.png"},
-        {"id": "khvicha-kvaratskhelia", "name": "Khvicha Kvaratskhelia", "position": "Forward", "club": "Napoli", "country": "Georgia", "photo": "https://images.fotmob.com/image_resources/playerimages/1020286.png"},
-        {"id": "pedri", "name": "Pedri", "position": "Midfielder", "club": "FC Barcelona", "country": "Spain", "photo": "https://images.fotmob.com/image_resources/playerimages/1082729.png"},
-        {"id": "rodrygo", "name": "Rodrygo", "position": "Forward", "club": "Real Madrid", "country": "Brazil", "photo": "https://images.fotmob.com/image_resources/playerimages/896173.png"},
-        {"id": "jamal-musiala", "name": "Jamal Musiala", "position": "Midfielder", "club": "Bayern Munich", "country": "Germany", "photo": "https://images.fotmob.com/image_resources/playerimages/1138243.png"},
-        {"id": "florian-wirtz", "name": "Florian Wirtz", "position": "Midfielder", "club": "Bayer Leverkusen", "country": "Germany", "photo": "https://images.fotmob.com/image_resources/playerimages/1149467.png"},
-        {"id": "federico-valverde", "name": "Federico Valverde", "position": "Midfielder", "club": "Real Madrid", "country": "Uruguay", "photo": "https://images.fotmob.com/image_resources/playerimages/857835.png"},
-        {"id": "xavi-simons", "name": "Xavi Simons", "position": "Midfielder", "club": "RB Leipzig", "country": "Netherlands", "photo": "https://images.fotmob.com/image_resources/playerimages/1103498.png"},
-        {"id": "alphonso-davies", "name": "Alphonso Davies", "position": "Defender", "club": "Bayern Munich", "country": "Canada", "photo": "https://images.fotmob.com/image_resources/playerimages/802498.png"},
-        {"id": "erling-haaland", "name": "Erling Haaland", "position": "Attacker", "club": "Manchester City", "country": "Norway", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p223094.png"},
-        {"id": "bukayo-saka", "name": "Bukayo Saka", "position": "Attacker", "club": "Arsenal", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p223340.png"},
-        {"id": "cole-palmer", "name": "Cole Palmer", "position": "Midfielder", "club": "Chelsea", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p244851.png"},
-        {"id": "mohamed-salah", "name": "Mohamed Salah", "position": "Attacker", "club": "Liverpool", "country": "Egypt", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p118748.png"},
-        {"id": "declan-rice", "name": "Declan Rice", "position": "Midfielder", "club": "Arsenal", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p204480.png"},
-        {"id": "alexander-isak", "name": "Alexander Isak", "position": "Attacker", "club": "Newcastle United", "country": "Sweden", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p219168.png"},
-        {"id": "martin-odegaard", "name": "Martin Ødegaard", "position": "Midfielder", "club": "Arsenal", "country": "Norway", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p184029.png"},
-        {"id": "phil-foden", "name": "Phil Foden", "position": "Midfielder", "club": "Manchester City", "country": "England", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p209244.png"},
-        {"id": "bruno-fernandes", "name": "Bruno Fernandes", "position": "Midfielder", "club": "Manchester United", "country": "Portugal", "photo": "https://resources.premierleague.com/premierleague/photos/players/250x250/p141746.png"},
-    ]
+    curated_players = CURATED_PLAYERS
 
     all_teams = [
         {"slug": "real-madrid", "name": "Real Madrid", "league": "La Liga", "country": "Spain", "crest": "https://images.fotmob.com/image_resources/logo/teamlogo/8633.png"},

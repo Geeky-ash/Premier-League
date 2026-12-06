@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AuthForm from "@/components/AuthForm";
@@ -8,6 +8,8 @@ import AuthForm from "@/components/AuthForm";
 export default function AuthPage() {
   const router = useRouter();
   const [policyModal, setPolicyModal] = useState<"terms" | "privacy" | null>(null);
+  const [deleted, setDeleted] = useState(false);
+  useEffect(() => setDeleted(new URLSearchParams(window.location.search).get("deleted") === "1"), []);
 
   const handleAuthenticated = () => {
     setTimeout(() => router.push("/"), 900);
@@ -84,6 +86,11 @@ export default function AuthPage() {
             </p>
           </div>
 
+          {deleted && (
+            <p role="status" className="mb-5 rounded-lg border border-[#cfe3d6] bg-[#f1f8f3] p-3 text-[13px] text-[#1f4d33]">
+              Your account and everything stored with it have been deleted.
+            </p>
+          )}
           <AuthForm onAuthenticated={handleAuthenticated} />
         </div>
 
@@ -125,7 +132,7 @@ export default function AuthPage() {
             <p className="text-xs text-[#616161] leading-relaxed">
               {policyModal === "terms"
                 ? "Analyst access grants non-exclusive usage of PlayerStats telemetry, ML forecasts, and referee models for club and analytical evaluation."
-                : "Your account (email, name and a salted password hash) and your starred clubs and players are stored in this site's database. Favorites are also cached in your browser. No third-party tracking is used."}
+                : "Your account (email, name and a salted password hash), profile and your starred clubs and players are stored in this site's database. Favorites are also cached in your browser. You can delete your account and all of it at any time from your profile page. No third-party tracking is used."}
             </p>
             <div className="flex justify-end pt-2">
               <button

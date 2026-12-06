@@ -71,9 +71,10 @@ Not every feature runs on real data. `GET /api/v1/health` returns the same table
 | Players, transfer values, Transfer Predictor, Scouting Studio, Comparison, the detailed Premier League leaderboard, per-match player logs | **Real** — Premier League 2019/20–2025/26 appearances (minutes, goals, assists, cards, starts) and Transfermarkt market values from [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) (`data_ingestion/fetch_real_players.py`) |
 | Opposition analytics | **Real** — goals and assists conceded by the scorer's position and the opponent's formation (transfermarkt-datasets), plus shots and corners conceded (football-data.co.uk) |
 | Substitution simulation | **Heuristic** — a fatigue formula that ignores which players are swapped |
-| Worldwide leaderboards (`/leaderboards` league selector) | **Live** — current-season top scorers and assist providers per competition from ESPN's public statistics feed (`backend/services/world_leaderboards.py`, cached 30 minutes); “All leagues” merges the 18 domestic leagues |
+| Worldwide leaderboards (`/leaderboards` league selector) | **Live** — current-season top scorers and assist providers per competition from ESPN's public statistics feed (`backend/services/world_leaderboards.py`, cached 30 minutes). Combined views: “European leagues” (the default), “Americas” and “Asia”, kept apart because calendar-year seasons (MLS, Brazil, Argentina) are at a different stage; “All leagues” merges all 18 domestic leagues. Per-90 rates use minutes played from ESPN's stats API for each league's top 40 scorers and top 40 assist providers, with at least 450 minutes |
 | Team pages (`/team/[slug]`) for any club or national team | **Live** — ESPN league position, fixtures (including live scores), results merged across league, domestic and continental cups, box-score averages and squad (`backend/services/team_profile.py`, `GET /api/v1/teams/{slug}`, cached 10 minutes) |
-| League / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
+| League pages (`/league/[slug]`) for 21 competitions | **Live** — ESPN standings for every group with qualification notes, live games, recent results, upcoming fixtures, top scorers and assists (`backend/services/league_profile.py`, `GET /api/v1/leagues/{slug}`, cached 5 minutes) |
+| Player pages (`/player/[id]`) for any player ESPN covers | **Live** — ESPN bio, season stats per competition and the season's match log across club competitions; no minutes or ratings, since ESPN doesn't publish them for most leagues (`backend/services/player_profile.py`, `GET /api/v1/players/{id}`, cached 15 minutes) |
 
 Pages that run on heuristics show a "Demo data" banner in the UI; today that is only the Substitution simulation.
 
@@ -140,7 +141,14 @@ A rejected run restores every file and fails the workflow, so GitHub emails the 
   - Email + password accounts: passwords are hashed with scrypt; the backend issues HMAC-signed bearer tokens (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`).
   - Optional 30-day session ("Keep me signed in"); otherwise sessions last 12 hours.
   - Favorites sync and in-play alert rules require a signed-in user and are scoped to that user.
-  - Google/GitHub sign-in and password reset are not implemented.
+  - **Change password** (profile page): needs the current password and signs out every other device.
+  - **Forgot password** (`/forgot-password` → emailed link → `/reset-password`): links last 30 minutes,
+    work once, and at most 3 are sent per address per hour. The reply is the same whether or not the
+    email has an account. Needs an email service (`RESEND_API_KEY` or SMTP, see [DEPLOYMENT.md](DEPLOYMENT.md));
+    without one the page says reset by email isn't set up.
+  - **Delete account** (profile page): password plus typing `DELETE`; removes the account, profile,
+    photo, favourites, alert rules, notifications and reset links, and ends every session.
+  - Google/GitHub sign-in is not implemented.
   - Available as both a dedicated page (`/auth`, `/login`) and an inline popup modal (`AuthModal.tsx`).
 
 **Profile page (`/profile`)**, opened from the signed-in name chip in the navigation bar:
@@ -153,6 +161,13 @@ A rejected run restores every file and fails the workflow, so GitHub emails the 
   (`GET /api/v1/profile/news`), from a Google News search per subject, cached for 15 minutes, ranked so
   headlines naming the club or player come first. If the search fails, the general live feed is
   filtered for the subject instead.
+- **Your team's matches**: under the favourite team, its live match, next fixture and last result (from the team page data).
+- **Goal alerts**: when the favourite team or a favourite player scores in a live match (any league
+  ESPN covers), an alert appears under the bell in the navigation bar, as a browser notification if
+  allowed, and optionally by email (`PUT /api/v1/profile/goal-alerts` with `site`, `email` or `off`;
+  `GET /api/v1/notifications`). The server checks ESPN's scoreboard once a minute, only while
+  someone has alerts on, and keeps the subscriber list in memory so the database isn't queried every
+  minute. `GOAL_ALERTS=0` turns the poller off.
 
 ---
 
@@ -183,11 +198,12 @@ A rejected run restores every file and fails the workflow, so GitHub emails the 
 - **In-Play Disciplinary & Foul Alerts (`/inplay-fouls`)**: Live foul counter with configurable automated Telegram bot alert thresholds.
 - **Opposition / Conceded Analysis (`/opposition`)**: Goals and assists each club conceded in 2025/26 by the scorer's position, split by the formation the opponent used, plus shots and corners conceded.
 - **1v1 Comparison Matrix (`/comparison`)**: Radar chart comparing two players' real 2025/26 goals, assists, minutes, cards and market value.
+- **Leaderboard compare**: on the live leaderboards, **Compare** on any two rows opens them side by side: league goals, assists, minutes and per-90 rates, plus all-competition season totals from their player pages.
 
 ---
 
 ### 5. Multi-League Data Ingestion & Caching
-Competition data (hard-coded snapshots plus live ESPN standings) and leaderboards across 10 tournaments:
+The navigation menu links these 10 competitions; league pages and the worldwide leaderboards cover 21 (adding Portugal, Brazil, Argentina, Mexico, Turkey, Belgium, Scotland, the Europa and Conference Leagues and more), all from live ESPN data cached in memory:
 - 🏴󠁧󠁢󠁥󠁮󠁧󠁿 **Premier League** (`PL`)
 - 🇪🇸 **La Liga** (`PD`)
 - 🇩🇪 **Bundesliga** (`BL1`)
@@ -199,7 +215,7 @@ Competition data (hard-coded snapshots plus live ESPN standings) and leaderboard
 - 🇸🇦 **Saudi Pro League**
 - 🇳🇱 **Eredivisie**
 
-*Zero Cross-League Leaks*: League tables and leaderboards strictly filter players and teams by genuine competition affiliation with automatic image fallback resolvers.
+*No invented numbers*: tables, results and leaders come straight from ESPN; when a crest or photo is missing the page shows initials rather than a look-alike image. Player photos try the global search's curated photo first, then ESPN's headshot, then initials.
 
 ---
 
@@ -281,6 +297,8 @@ docker compose up --build
 ### 5. Deploying to the internet
 All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.yaml)), accounts in a free Neon PostgreSQL database (`DATABASE_URL`; SQLite is used when it is not set), frontend on Vercel. Step-by-step instructions are in **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
+Render's free plan sleeps after 15 idle minutes. [`.github/workflows/keep-alive.yml`](.github/workflows/keep-alive.yml) pings `/api/v1/health` every 10 minutes to keep it awake (the health check doesn't touch the database, so Neon still sleeps), and the site shows a "Server is waking up…" notice if the API is slow to answer. Once running, the API refreshes every competition's leaders in the background every 25 minutes, so "All leagues" on the leaderboards loads straight from memory (`WARM_CACHES=0` turns that off).
+
 ---
 
 ## 🧪 Automated Testing & Build Validation
@@ -289,7 +307,7 @@ All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **128 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, worldwide favourites, personalised news), worldwide leaderboards (ESPN parsing, ranking, league selection), team pages (domestic-league detection, results merged across competitions, live fixtures), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **167 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, worldwide favourites, personalised news), worldwide leaderboards (ESPN parsing, ranking, league selection), team pages (domestic-league detection, results merged across competitions, live fixtures), league pages (standings groups and notes, matchday selection for leagues and cups), player pages (season stats, match logs merged across competitions), background leaderboard refresh, per-90 rankings (minutes lookups, time budget, regional league groups), account security (change/forgot/reset password, delete account, session revocation), goal alerts (live goal detection, matching, one alert per goal), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash
@@ -335,6 +353,8 @@ npm --prefix frontend run build
 │       ├── live_scoreboard.py      # Real-time ESPN scoreboards, boxscores, standings & player search
 │       ├── global_football.py      # Multi-league catalogs, team schedules, player dossiers & fallbacks
 │       ├── alerts.py               # Telegram Bot API & SMTP dispatch with deduplication
+│       ├── goal_alerts.py          # Per-minute check for goals by users' favourite teams and players
+│       ├── mailer.py               # Resend or SMTP email (reset links, goal alerts)
 │       └── live_news.py            # Real-time RSS news aggregator with TTL caching
 ├── .github/workflows/ci.yml        # GitHub Actions CI (pytest + tsc + next build)
 ├── docker-compose.yml              # Full-stack multi-container orchestration

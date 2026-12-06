@@ -402,6 +402,8 @@ export interface LeaderboardPlayer {
   team_logo?: string | null;
   league?: string | null;
   per_game_value?: number | null;
+  /** A curated photo for players ESPN has no headshot for. */
+  photo?: string | null;
 }
 
 export interface LeaderboardsResponse {
@@ -413,6 +415,11 @@ export interface LeaderboardsResponse {
   league_name?: string | null;
   live?: boolean;
   unavailable_leagues?: string[];
+  /** Combined views: each league's season label. */
+  seasons?: { league: string; season: string }[];
+  /** Per-90 rankings only include players with at least this many minutes. */
+  min_minutes_per90?: number | null;
+  minutes_loading?: number;
 }
 
 /* ── Core API Client Methods ── */
@@ -536,6 +543,8 @@ export interface LeaderboardLeague {
   name: string;
   region: string;
   kind: "all" | "league" | "cup";
+  /** "europe", "americas", "asia" or "world" (the all-leagues view). */
+  group?: string;
 }
 
 export interface LeaderboardLeaguesResponse {
@@ -1089,6 +1098,127 @@ export interface TeamProfileResponse {
   updated_at: string;
 }
 
+/* ── League pages (/league/[slug]) ── */
+
+export interface LeagueTeamRef {
+  name: string;
+  short_name: string;
+  slug: string;
+  logo: string;
+}
+
+export interface LeagueMatch {
+  id: string;
+  date: string;
+  state: "pre" | "in" | "post" | string;
+  status_detail: string;
+  completed: boolean;
+  stadium: string;
+  home: LeagueTeamRef & { score: number | null; winner: boolean };
+  away: LeagueTeamRef & { score: number | null; winner: boolean };
+}
+
+export interface LeagueLeader {
+  name: string;
+  player_slug: string;
+  club: string;
+  team_logo: string;
+  value: number;
+  appearances: number;
+  photo?: string | null;
+}
+
+export interface LeagueProfileResponse {
+  league: { slug: string; code: string; name: string; region: string; kind: string; season: string; logo: string };
+  standings: {
+    name: string;
+    rows: {
+      rank: number;
+      team: LeagueTeamRef;
+      played: number | null;
+      wins: number | null;
+      draws: number | null;
+      losses: number | null;
+      goals_for: number | null;
+      goals_against: number | null;
+      goal_difference: number | null;
+      points: number | null;
+      note: { description: string; color: string } | null;
+    }[];
+  }[];
+  live: LeagueMatch[];
+  results: LeagueMatch[];
+  fixtures: LeagueMatch[];
+  leaders: { goals: LeagueLeader[]; assists: LeagueLeader[] };
+  source: string;
+  updated_at: string;
+}
+
+export async function fetchLeagueProfile(slug: string): Promise<LeagueProfileResponse> {
+  const res = await fetch(`${API_BASE}/leagues/${encodeURIComponent(slug)}`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Could not load this league");
+  return res.json();
+}
+
+/* ── Player pages (/player/[id]) ── */
+
+export interface PlayerStatLine {
+  starts?: number | null;
+  appearances?: number | null;
+  goals?: number | null;
+  assists?: number | null;
+  shots?: number | null;
+  shots_on_target?: number | null;
+  fouls_committed?: number | null;
+  fouls_suffered?: number | null;
+  yellow_cards?: number | null;
+  red_cards?: number | null;
+  offsides?: number | null;
+  saves?: number | null;
+  goals_conceded?: number | null;
+}
+
+export interface PlayerMatch extends PlayerStatLine {
+  id: string;
+  date: string;
+  competition: string;
+  venue: "H" | "A";
+  opponent: { name: string; slug: string; logo: string };
+  goals_for: number | null;
+  goals_against: number | null;
+  result: "W" | "D" | "L" | "";
+  /** true = started, false = came off the bench, null = not published. */
+  started: boolean | null;
+}
+
+export interface PlayerProfileResponse {
+  player: {
+    id: string;
+    espn_id: string;
+    name: string;
+    position: string;
+    jersey: string;
+    age: number | null;
+    date_of_birth: string;
+    height: string;
+    weight: string;
+    nationality: string;
+    flag: string;
+    photo: string;
+    team: { name: string; slug: string; logo: string } | null;
+  };
+  season: { competitions: (PlayerStatLine & { name: string })[]; totals: PlayerStatLine };
+  matches: PlayerMatch[];
+  source: string;
+  updated_at: string;
+}
+
+export async function fetchPlayerProfile(id: string): Promise<PlayerProfileResponse> {
+  const res = await fetch(`${API_BASE}/players/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Could not load this player");
+  return res.json();
+}
+
 export async function fetchTeamProfile(slug: string): Promise<TeamProfileResponse> {
   const res = await fetch(`${API_BASE}/teams/${encodeURIComponent(slug)}`, { cache: "no-store" });
   if (!res.ok) throw await apiError(res, "Could not load this team");
@@ -1355,12 +1485,18 @@ export interface UserProfile {
   favoritePlayers: FavoritePlayerRef[];
   /** data: URL of the profile photo, or null. */
   avatar: string | null;
+  /** Goal alerts for the favourite team and players: on the site, also by email, or off. */
+  goalAlerts: GoalAlertMode;
   updatedAt: string | null;
 }
+
+export type GoalAlertMode = "site" | "email" | "off";
 
 export interface ProfileResponse {
   profile: UserProfile;
   favorites?: { id: string; name: string; type: "player" | "team"; subtitle: string; href: string }[];
+  /** Whether this server can send email (password reset, goal alerts by email). */
+  email_available?: boolean;
 }
 
 export interface ProfileNewsItem {
@@ -1455,5 +1591,89 @@ export async function removeAvatar(): Promise<ProfileResponse> {
 export async function fetchProfileNews(): Promise<ProfileNewsResponse> {
   const res = await profileFetch(`${API_BASE}/profile/news`, { cache: "no-store", headers: { ...authHeaders() } });
   if (!res.ok) throw await apiError(res, "Could not load your news");
+  return res.json();
+}
+
+/* ── Account security (change / reset password, delete account) ── */
+
+export async function changePassword(payload: {
+  current_password: string;
+  new_password: string;
+  remember: boolean;
+}): Promise<AuthResult> {
+  const res = await profileFetch(`${API_BASE}/auth/change-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await apiError(res, "Could not change your password");
+  return res.json();
+}
+
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  const res = await profileFetch(`${API_BASE}/auth/forgot-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) throw await apiError(res, "Could not send a reset link");
+  return res.json();
+}
+
+export async function resetPassword(token: string, new_password: string): Promise<AuthResult> {
+  const res = await profileFetch(`${API_BASE}/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, new_password }),
+  });
+  if (!res.ok) throw await apiError(res, "Could not reset your password");
+  return res.json();
+}
+
+export async function deleteAccount(password: string): Promise<void> {
+  const res = await profileFetch(`${API_BASE}/auth/delete-account`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) throw await apiError(res, "Could not delete your account");
+}
+
+/* ── Goal alerts and notifications ── */
+
+export interface AppNotification {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  href: string;
+  created_at: string;
+  read: boolean;
+}
+
+export interface NotificationsResponse {
+  notifications: AppNotification[];
+  unread: number;
+  /** Whether this server can send email (for the "also by email" option). */
+  email_available: boolean;
+}
+
+export async function fetchNotifications(): Promise<NotificationsResponse> {
+  const res = await fetch(`${API_BASE}/notifications`, { cache: "no-store", headers: { ...authHeaders() } });
+  if (!res.ok) throw await apiError(res, "Could not load notifications");
+  return res.json();
+}
+
+export async function markNotificationsRead(): Promise<void> {
+  await fetch(`${API_BASE}/notifications/read`, { method: "POST", headers: { ...authHeaders() } });
+}
+
+export async function setGoalAlerts(mode: GoalAlertMode): Promise<ProfileResponse> {
+  const res = await profileFetch(`${API_BASE}/profile/goal-alerts`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) throw await apiError(res, "Could not save your alert setting");
   return res.json();
 }

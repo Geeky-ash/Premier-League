@@ -19,10 +19,11 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 import joblib
@@ -61,9 +62,11 @@ from backend.schemas import (
 )
 from backend.services.alerts import (
     evaluate_foul_incident,
+    forget_owner_subscriptions,
     get_all_subscriptions,
     register_foul_subscription,
     send_telegram_alert,
+    subscriptions_for_poller,
 )
 from backend.services.auth import (
     REMEMBER_TTL_SECONDS,
@@ -233,7 +236,7 @@ async def lifespan(app: FastAPI):
             except asyncio.TimeoutError:
                 pass
             try:
-                subs = get_all_subscriptions()
+                subs = await asyncio.to_thread(subscriptions_for_poller)
                 if not subs:
                     continue
                 # Poll live ESPN match foul counts in worker thread
@@ -267,10 +270,48 @@ async def lifespan(app: FastAPI):
 
     poller_task = asyncio.create_task(_background_foul_poller())
 
+    async def _background_cache_warmer() -> None:
+        """Fetches every league's leaders now and again before the cached copy expires."""
+        from backend.services.cache_warmer import REFRESH_SECONDS, warm_leaderboards
+
+        while not stop_poller.is_set():
+            try:
+                await asyncio.to_thread(warm_leaderboards)
+            except Exception as exc:
+                logger.warning("Leaderboard warm-up pass failed: %s", exc)
+            try:
+                await asyncio.wait_for(stop_poller.wait(), timeout=REFRESH_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+
+    from backend.services.cache_warmer import warming_enabled
+    warmer_task = asyncio.create_task(_background_cache_warmer()) if warming_enabled() else None
+
+    async def _background_goal_alerts() -> None:
+        """Checks live matches every minute for goals by users' favourite teams and players."""
+        from backend.services.goal_alerts import POLL_SECONDS, poll_once
+
+        while not stop_poller.is_set():
+            try:
+                await asyncio.wait_for(stop_poller.wait(), timeout=POLL_SECONDS)
+                break
+            except asyncio.TimeoutError:
+                pass
+            try:
+                await asyncio.to_thread(poll_once)
+            except Exception as exc:
+                logger.warning("Goal alert pass failed: %s", exc)
+
+    from backend.services.goal_alerts import goal_alerts_enabled
+    goal_task = asyncio.create_task(_background_goal_alerts()) if goal_alerts_enabled() else None
+
     yield
 
     stop_poller.set()
     poller_task.cancel()
+    for task in (warmer_task, goal_task):
+        if task:
+            task.cancel()
     logger.info("Shutting down Premier League ML Microservice...")
     ml_artifacts.clear()
 
@@ -370,7 +411,7 @@ DATA_PROVENANCE: Dict[str, str] = {
     "leaderboards_match_logs": "real: transfermarkt-datasets (CC0) 2025/26 per-match appearances",
     "opposition_conceded": "real: transfermarkt-datasets (CC0) goals/assists by position and formation; football-data.co.uk shots and corners",
     "tactical_substitution_simulation": "heuristic: fatigue formula, independent of the players chosen",
-    "league_team_player_profiles": "static: hard-coded snapshot in backend/services/global_football.py",
+    "league_team_player_profiles": "live: ESPN (standings, fixtures, results, leaders, squads, player bios and match logs)",
 }
 PLAYER_DATA_SOURCE = "transfermarkt-datasets (CC0)"
 
@@ -1397,7 +1438,7 @@ LEADERBOARD_CATEGORIES: Dict[str, str] = {
 @app.get("/api/v1/leaderboards/leagues")
 def get_leaderboard_leagues():
     """Competitions the leaderboards cover, and the categories each mode supports."""
-    from backend.services.world_leaderboards import WORLD_CATEGORIES, WORLD_LEAGUES
+    from backend.services.world_leaderboards import LEAGUE_GROUPS, WORLD_CATEGORIES, WORLD_LEAGUES
     return {
         "detailed": {
             "id": "premier-league-detailed",
@@ -1405,15 +1446,20 @@ def get_leaderboard_leagues():
             "categories": list(LEADERBOARD_CATEGORIES),
         },
         "live_categories": list(WORLD_CATEGORIES),
-        "leagues": [{"slug": "all", "name": "All leagues", "region": "World", "kind": "all"}]
-        + [{k: l[k] for k in ("slug", "name", "region", "kind")} for l in WORLD_LEAGUES],
+        "leagues": [
+            {"slug": slug, "name": name, "region": "World" if group is None else group.title(), "group": group or "world", "kind": "all"}
+            for slug, (name, group) in LEAGUE_GROUPS.items()
+        ]
+        + [{k: l[k] for k in ("slug", "name", "region", "group", "kind")} for l in WORLD_LEAGUES],
     }
 
 
 def _world_leaderboard_response(league: str, category: str, limit: int) -> LeaderboardsResponse:
-    from backend.services.world_leaderboards import ALL_LEAGUES_SLUG, LEAGUES_BY_SLUG, WORLD_CATEGORIES, world_leaderboard
+    from backend.services.world_leaderboards import (
+        MIN_MINUTES_PER90, PER90_CATEGORIES, WORLD_CATEGORIES, is_leaderboard_slug, per90, world_leaderboard,
+    )
 
-    if league != ALL_LEAGUES_SLUG and league not in LEAGUES_BY_SLUG:
+    if not is_leaderboard_slug(league):
         raise HTTPException(status_code=400, detail=f"Unknown league '{league}'.")
     if category not in WORLD_CATEGORIES:
         raise HTTPException(
@@ -1423,25 +1469,32 @@ def _world_leaderboard_response(league: str, category: str, limit: int) -> Leade
     res = world_leaderboard(league, category, limit)
     if not res["leaders"] and res["unavailable_leagues"]:
         raise HTTPException(status_code=503, detail="Live league statistics are unavailable right now. Please try again shortly.")
+    is_per90 = category in PER90_CATEGORIES
+    base = PER90_CATEGORIES.get(category, category)
+    stat_name = (base.upper().replace("_", " ") + " PER 90") if is_per90 else category.upper().replace("_", " ")
     leaders = []
     for rank_idx, p in enumerate(res["leaders"], start=1):
         value = float(p[category])
+        rate = per90(p, base)
         leaders.append(LeaderboardPlayer(
             rank=rank_idx,
             name=p["name"],
             club=p["club"],
-            stat_name=category.upper().replace("_", " "),
+            stat_name=stat_name,
             stat_value=value,
+            per_90_value=rate or 0.0,
             appearances=p["appearances"],
+            minutes_played=p.get("minutes"),
             goals=p["goals"],
             assists=p["assists"],
             player_slug=p["player_slug"],
             team_logo=p["team_logo"] or None,
             league=p["league"],
-            per_game_value=round(value / p["appearances"], 2) if p["appearances"] else None,
+            per_game_value=None if is_per90 else (round(value / p["appearances"], 2) if p["appearances"] else None),
+            photo=p.get("photo") or None,
         ))
     return LeaderboardsResponse(
-        stat_category=category.upper().replace("_", " "),
+        stat_category=stat_name,
         leaders=leaders,
         season=res["season"],
         data_source="ESPN live league statistics (current season)",
@@ -1449,6 +1502,9 @@ def _world_leaderboard_response(league: str, category: str, limit: int) -> Leade
         league_name=res["league_name"],
         live=True,
         unavailable_leagues=res["unavailable_leagues"],
+        seasons=res.get("seasons") or [],
+        min_minutes_per90=MIN_MINUTES_PER90 if is_per90 else None,
+        minutes_loading=res.get("minutes_loading") or 0,
     )
 
 
@@ -1913,6 +1969,32 @@ def api_get_team_profile(slug: str = PathParam(..., min_length=1, max_length=120
         raise HTTPException(status_code=503, detail="Team data is unavailable right now. Please try again shortly.")
 
 
+@app.get("/api/v1/leagues/{slug}")
+def api_get_league_profile(slug: str = PathParam(..., min_length=1, max_length=60, pattern=r"^[a-z0-9-]+$")):
+    """Real league page data: every standings table, live matches, recent results, upcoming
+    fixtures and top scorers / assist leaders (ESPN, cached 5 minutes)."""
+    from backend.services.league_profile import LeagueDataUnavailable, LeagueNotFound, get_league_profile
+    try:
+        return get_league_profile(slug)
+    except LeagueNotFound:
+        raise HTTPException(status_code=404, detail="We don't cover that competition yet.")
+    except LeagueDataUnavailable:
+        raise HTTPException(status_code=503, detail="League data is unavailable right now. Please try again shortly.")
+
+
+@app.get("/api/v1/players/{player_id}")
+def api_get_player_profile(player_id: str = PathParam(..., min_length=1, max_length=120, pattern=r"^[A-Za-z0-9-]+$")):
+    """Real player page data: bio, season statistics per competition and this season's match
+    log (ESPN, cached 15 minutes). Accepts ESPN ids (espn-231050-raphinha) or name slugs."""
+    from backend.services.player_profile import PlayerDataUnavailable, PlayerNotFound, get_player_profile
+    try:
+        return get_player_profile(player_id)
+    except PlayerNotFound:
+        raise HTTPException(status_code=404, detail="We couldn't find that player.")
+    except PlayerDataUnavailable:
+        raise HTTPException(status_code=503, detail="Player data is unavailable right now. Please try again shortly.")
+
+
 @app.get("/api/v1/global/player/{player_id}/stats")
 def api_get_global_player_stats(
     player_id: str,
@@ -1990,7 +2072,9 @@ class LoginRequest(BaseModel):
 
 
 def _session_payload(user: Dict[str, Any], remember: bool) -> Dict[str, Any]:
-    tok = create_token(user["email"], REMEMBER_TTL_SECONDS if remember else SESSION_TTL_SECONDS)
+    tok = create_token(
+        user["email"], REMEMBER_TTL_SECONDS if remember else SESSION_TTL_SECONDS, int(user.get("token_version") or 0)
+    )
     return {
         "status": "authenticated",
         "token": tok["token"],
@@ -2036,6 +2120,164 @@ def api_get_me(user_email: str = Depends(get_current_user_email)):
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in required")
     return {"session": user}
+
+
+PASSWORD_RESET_TTL_SECONDS = 30 * 60
+password_reset_rate_limit = RateLimiter("password reset", max_calls=5, window_seconds=15 * 60)
+account_change_rate_limit = RateLimiter("account changes", max_calls=10, window_seconds=15 * 60)
+_reset_emails_sent: Dict[str, List[float]] = {}
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+    remember: bool = False
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+def _check_password(user_email: str, password: str) -> Dict[str, Any]:
+    from backend.services.database import db_get_user_with_hash
+    user = db_get_user_with_hash(user_email)
+    if not user or not verify_password(password, user["password_hash"]):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your current password is incorrect")
+    return user
+
+
+def _hash_reset_token(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _frontend_base(request: Request) -> str:
+    """Where reset links point: FRONTEND_URL, else the calling site if CORS allows it."""
+    configured = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    regex = _cors_origin_regex()
+    if origin and (origin in _cors_origins() or (regex and re.fullmatch(regex, origin))):
+        return origin
+    return "http://localhost:3000"
+
+
+@app.post("/api/v1/auth/change-password", dependencies=[Depends(account_change_rate_limit)])
+def api_change_password(req: ChangePasswordRequest, user_email: str = Depends(get_current_user_email)):
+    """Changes the password. Other devices are signed out; this one gets a fresh session."""
+    from backend.services.database import db_set_password
+    user = _check_password(user_email, req.current_password)
+    if req.new_password == req.current_password:
+        raise HTTPException(status_code=422, detail="Choose a password different from your current one")
+    version = db_set_password(user_email, hash_password(req.new_password))
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in required")
+    return _session_payload({**user, "token_version": version}, req.remember)
+
+
+@app.post("/api/v1/auth/forgot-password", status_code=status.HTTP_202_ACCEPTED,
+          dependencies=[Depends(password_reset_rate_limit)])
+def api_forgot_password(req: ForgotPasswordRequest, request: Request, background: BackgroundTasks):
+    """Emails a reset link if the account exists. The answer is the same either way."""
+    import secrets as _secrets
+    from backend.services.database import db_create_password_reset
+    from backend.services.mailer import email_configured, send_email
+
+    if not email_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset by email isn't set up on this site yet. Contact the site owner.",
+        )
+    email = req.email.strip().lower()
+    answer = {"status": "sent", "message": "If an account uses that email, a reset link is on its way. It works for 30 minutes."}
+    # At most 3 emails per address per hour, whoever asks.
+    now = time.time()
+    recent = [t for t in _reset_emails_sent.get(email, []) if now - t < 3600]
+    if len(recent) >= 3:
+        return answer
+    token = _secrets.token_urlsafe(32)
+    if db_create_password_reset(email, _hash_reset_token(token), int(now) + PASSWORD_RESET_TTL_SECONDS):
+        _reset_emails_sent[email] = recent + [now]
+        link = f"{_frontend_base(request)}/reset-password?token={token}"
+        text = (
+            "Someone (hopefully you) asked to reset the password for your PlayerStats account.\n\n"
+            f"Choose a new password here (the link works for 30 minutes, once):\n{link}\n\n"
+            "If you didn't ask for this, ignore this email; your password stays the same."
+        )
+        # Sent after answering, so the response time doesn't reveal whether the account exists.
+        background.add_task(send_email, email, "Reset your PlayerStats password", text)
+    return answer
+
+
+@app.post("/api/v1/auth/reset-password", dependencies=[Depends(password_reset_rate_limit)])
+def api_reset_password(req: ResetPasswordRequest):
+    """Sets a new password from an emailed link and signs in. Every other session ends."""
+    from backend.services.database import db_get_user_with_hash, db_set_password, db_use_password_reset
+    email = db_use_password_reset(_hash_reset_token(req.token.strip()))
+    if not email:
+        raise HTTPException(status_code=400, detail="This reset link is invalid, already used or expired. Ask for a new one.")
+    version = db_set_password(email, hash_password(req.new_password))
+    user = db_get_user_with_hash(email)
+    if version is None or not user:
+        raise HTTPException(status_code=400, detail="This reset link is invalid, already used or expired. Ask for a new one.")
+    return _session_payload({**user, "token_version": version}, False)
+
+
+@app.post("/api/v1/auth/delete-account", status_code=status.HTTP_204_NO_CONTENT,
+          dependencies=[Depends(account_change_rate_limit)])
+def api_delete_account(req: DeleteAccountRequest, user_email: str = Depends(get_current_user_email)):
+    """Permanently deletes the account, profile, photo, favourites, alerts and notifications."""
+    from backend.services.database import db_delete_user
+    from backend.services.goal_alerts import invalidate_subscribers
+    _check_password(user_email, req.password)
+    db_delete_user(user_email)
+    forget_owner_subscriptions(user_email)
+    invalidate_subscribers()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class GoalAlertsRequest(BaseModel):
+    mode: str = Field(..., pattern=r"^(site|email|off)$")
+
+
+@app.put("/api/v1/profile/goal-alerts", dependencies=[Depends(profile_write_rate_limit)])
+def api_set_goal_alerts(req: GoalAlertsRequest, user_email: str = Depends(get_current_user_email)):
+    """Goal alerts for the favourite team and players: on the site, also by email, or off."""
+    from backend.services.database import db_set_goal_alerts
+    from backend.services.goal_alerts import invalidate_subscribers
+    from backend.services.mailer import email_configured
+    if req.mode == "email" and not email_configured():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Email isn't set up on this site yet.")
+    if not db_set_goal_alerts(user_email, req.mode):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in required")
+    invalidate_subscribers()
+    return {"profile": _require_profile(user_email)}
+
+
+@app.get("/api/v1/notifications")
+def api_list_notifications(user_email: str = Depends(get_current_user_email)):
+    """The signed-in user's latest notifications (goal alerts), newest first."""
+    from backend.services.database import db_list_notifications
+    from backend.services.mailer import email_configured
+    items = db_list_notifications(user_email)
+    return {"notifications": items, "unread": sum(1 for n in items if not n["read"]), "email_available": email_configured()}
+
+
+@app.post("/api/v1/notifications/read")
+def api_mark_notifications_read(user_email: str = Depends(get_current_user_email)):
+    from backend.services.database import db_mark_notifications_read
+    db_mark_notifications_read(user_email)
+    return {"status": "ok"}
 
 
 class FavoriteToggleRequest(BaseModel):
@@ -2159,8 +2401,9 @@ def _require_profile(user_email: str) -> Dict[str, Any]:
 def api_get_profile(user_email: str = Depends(get_current_user_email)):
     """The signed-in user's profile, photo and starred favorites."""
     from backend.services.database import db_list_favorites
+    from backend.services.mailer import email_configured
     profile = _require_profile(user_email)
-    return {"profile": profile, "favorites": db_list_favorites(user_email)}
+    return {"profile": profile, "favorites": db_list_favorites(user_email), "email_available": email_configured()}
 
 
 @app.put("/api/v1/profile", dependencies=[Depends(profile_write_rate_limit)])
@@ -2195,6 +2438,8 @@ def api_update_profile(req: ProfileUpdateRequest, user_email: str = Depends(get_
     )
     if not profile:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in required")
+    from backend.services.goal_alerts import invalidate_subscribers
+    invalidate_subscribers()
     return {"profile": profile}
 
 

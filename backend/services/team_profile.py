@@ -12,12 +12,12 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.services.espn_client import get_json
 from backend.services.live_scoreboard import (
     ESPN_SITE_BASE,
     _cache_get,
     _cache_set,
     _resolve_espn_team,
-    _session,
     _slugify,
     fetch_match_scorecard_detail,
 )
@@ -61,20 +61,7 @@ class TeamDataUnavailable(Exception):
 
 def _get_json(path: str, params: Optional[Dict[str, str]] = None, ttl: int = CACHE_TTL_SECONDS) -> Optional[Dict[str, Any]]:
     """GET {ESPN_SITE_BASE}/{path} as JSON, cached; None on any failure."""
-    key = f"team_profile:{path}:{sorted((params or {}).items())}"
-    cached = _cache_get(key)
-    if cached is not None:
-        return cached
-    try:
-        resp = _session().get(f"{ESPN_SITE_BASE}/{path}", params=params, timeout=8.0)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-    except Exception as exc:
-        logger.debug("ESPN request failed for %s: %s", path, exc)
-        return None
-    _cache_set(key, data, ttl)
-    return data
+    return get_json(f"{ESPN_SITE_BASE}/{path}", params, ttl)
 
 
 def _league_slug(obj: Any) -> str:

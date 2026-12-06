@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Trophy, TrendingUp, Sparkles, Shield, Clock, Globe2 } from "lucide-react";
+import { Trophy, TrendingUp, Sparkles, Shield, Clock, Globe2, Gauge, GitCompare, X } from "lucide-react";
 import {
   espnHeadshot,
   fetchFilteredPlayerStats,
@@ -18,15 +18,22 @@ import {
 import { getClubCrest, getPlayerPhoto } from "@/lib/logos";
 import FilterBar, { FilterState } from "@/components/FilterBar";
 import PlayerDetailDrawer from "@/components/PlayerDetailDrawer";
+import PlayerCompareModal from "@/components/PlayerCompareModal";
+import PlayerPhoto from "@/components/PlayerPhoto";
 
 /** The detailed Premier League table (real 2025/26 dataset) — every category, filters, per-90. */
 const DETAILED = "premier-league-detailed";
-const DEFAULT_LEAGUE = "all";
+// European leagues by default: calendar-year leagues (MLS, Brazil, Argentina) are at the end of
+// their season while European ones are halfway through, so mixing them isn't a fair ranking.
+const DEFAULT_LEAGUE = "all-europe";
 
 const CATEGORIES = [
   { id: "goals", label: "Goals", icon: Trophy, unit: "goals", live: true },
   { id: "assists", label: "Assists", icon: Sparkles, unit: "assists", live: true },
   { id: "goal_contributions", label: "Goals + Assists", icon: Trophy, unit: "G+A", live: true },
+  { id: "goals_per90", label: "Goals / 90", icon: Gauge, unit: "per 90", live: true, liveOnly: true },
+  { id: "assists_per90", label: "Assists / 90", icon: Gauge, unit: "per 90", live: true, liveOnly: true },
+  { id: "contributions_per90", label: "G+A / 90", icon: Gauge, unit: "per 90", live: true, liveOnly: true },
   { id: "minutes_played", label: "Minutes Played", icon: Clock, unit: "mins", live: false },
   { id: "yellow_cards", label: "Yellow Cards", icon: Shield, unit: "cards", live: false },
   { id: "red_cards", label: "Red Cards", icon: Shield, unit: "cards", live: false },
@@ -37,7 +44,9 @@ const NO_PER_90 = new Set(["minutes_played", "market_value_eur_m"]);
 
 // Used until /leaderboards/leagues answers (and if it cannot be reached).
 const FALLBACK_LEAGUES: LeaderboardLeague[] = [
-  { slug: "all", name: "All leagues", region: "World", kind: "all" },
+  { slug: "all-europe", name: "European leagues", region: "Europe", kind: "all", group: "europe" },
+  { slug: "all-americas", name: "Americas", region: "Americas", kind: "all", group: "americas" },
+  { slug: "all", name: "All leagues", region: "World", kind: "all", group: "world" },
   { slug: "premier-league", name: "Premier League", region: "England", kind: "league" },
   { slug: "la-liga", name: "La Liga", region: "Spain", kind: "league" },
   { slug: "bundesliga", name: "Bundesliga", region: "Germany", kind: "league" },
@@ -45,44 +54,8 @@ const FALLBACK_LEAGUES: LeaderboardLeague[] = [
   { slug: "ligue-1", name: "Ligue 1", region: "France", kind: "league" },
 ];
 
-const QUICK_PICKS = ["all", "premier-league", "la-liga", "bundesliga", "serie-a", "ligue-1"];
-
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join("");
-}
-
-/** Player photo with an initials fallback when the image is missing. */
-function PlayerPhoto({ src, name, size }: { src: string | null; name: string; size: number }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  if (!src || failed) {
-    return (
-      <div
-        className="w-full h-full flex items-center justify-center bg-cohere-soft-stone text-cohere-slate font-mono font-bold"
-        style={{ fontSize: Math.max(10, size / 3) }}
-      >
-        {initials(name)}
-      </div>
-    );
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={name}
-      width={size}
-      height={size}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="w-full h-full object-cover object-top"
-    />
-  );
-}
+const QUICK_PICKS = ["all-europe", "all-americas", "premier-league", "la-liga", "bundesliga", "serie-a", "ligue-1"];
+const GROUP_LABELS: Record<string, string> = { europe: "Europe", americas: "Americas", asia: "Asia" };
 
 function Crest({ src, alt, size }: { src: string | null | undefined; alt: string; size: number }) {
   const [failed, setFailed] = useState(false);
@@ -101,6 +74,7 @@ export default function SeasonLeaderboardsPage() {
   const [selectedCategory, setSelectedCategory] = useState("goals");
   const [data, setData] = useState<LeaderboardsResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState("");
   const [drawerPlayer, setDrawerPlayer] = useState<PlayerRecord | null>(null);
   const [allPlayers, setAllPlayers] = useState<PlayerRecord[]>([]);
@@ -113,7 +87,19 @@ export default function SeasonLeaderboardsPage() {
   });
 
   const isDetailed = league === DETAILED;
-  const categories = useMemo(() => CATEGORIES.filter((c) => isDetailed || c.live), [isDetailed]);
+  const categories = useMemo(() => CATEGORIES.filter((c) => (isDetailed ? !c.liveOnly : c.live)), [isDetailed]);
+  const isCombined = !isDetailed && league.startsWith("all");
+  const [compareA, setCompareA] = useState<LeaderboardPlayer | null>(null);
+  const [compareB, setCompareB] = useState<LeaderboardPlayer | null>(null);
+  const pickForCompare = (p: LeaderboardPlayer) => {
+    if (!compareA) return setCompareA(p);
+    if (compareA.player_slug === p.player_slug) return setCompareA(null);
+    setCompareB(p);
+  };
+  const closeCompare = () => {
+    setCompareA(null);
+    setCompareB(null);
+  };
 
   // ?league= and ?category= on first load. A category only the detailed table has selects it.
   useEffect(() => {
@@ -126,6 +112,7 @@ export default function SeasonLeaderboardsPage() {
     if (matched) {
       setSelectedCategory(matched.id);
       if (!matched.live) setLeague(DETAILED);
+      else if (matched.liveOnly && rawLeague === DETAILED) setLeague(DEFAULT_LEAGUE);
     }
   }, []);
 
@@ -142,7 +129,10 @@ export default function SeasonLeaderboardsPage() {
   // Switching to a live league keeps the category only if live leagues rank it.
   const chooseLeague = (slug: string) => {
     setLeague(slug);
-    if (slug !== DETAILED && !CATEGORIES.find((c) => c.id === selectedCategory)?.live) setSelectedCategory("goals");
+    const current = CATEGORIES.find((c) => c.id === selectedCategory);
+    if (slug !== DETAILED && !current?.live) setSelectedCategory("goals");
+    if (slug === DETAILED && current?.liveOnly) setSelectedCategory("goals");
+    closeCompare();
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("league", slug);
@@ -264,22 +254,28 @@ export default function SeasonLeaderboardsPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedCategory, filterState, league, isDetailed]);
+  }, [selectedCategory, filterState, league, isDetailed, refreshKey]);
 
   const activeCategory = categories.find((c) => c.id === selectedCategory) || categories[0];
 
-  const photoFor = (p: LeaderboardPlayer) => (isDetailed ? getPlayerPhoto(p.name) : espnHeadshot(p.player_slug));
+  const isPer90 = selectedCategory.endsWith("_per90");
+  // Live rows: a curated photo where ESPN has no headshot, then ESPN's, then initials.
+  const photosFor = (p: LeaderboardPlayer) => (isDetailed ? [getPlayerPhoto(p.name)] : [p.photo, espnHeadshot(p.player_slug)]);
   const crestFor = (p: LeaderboardPlayer) => (isDetailed ? getClubCrest(p.club) : p.team_logo);
   const rateFor = (p: LeaderboardPlayer) => {
     if (isDetailed) return NO_PER_90.has(selectedCategory) ? "" : `${p.per_90_value} / 90`;
+    if (isPer90) return p.minutes_played ? `${p.minutes_played} mins` : "";
+    if (p.per_90_value) return `${p.per_90_value} / 90`;
     return p.per_game_value != null ? `${p.per_game_value} / game` : "";
   };
   const subtitleFor = (p: LeaderboardPlayer) =>
     isDetailed
       ? `${p.club} · ${p.appearances} Apps · ${p.minutes_played ?? 0} mins`
-      : `${p.club}${league === "all" && p.league ? ` · ${p.league}` : ""} · ${p.appearances} Apps`;
+      : `${p.club}${isCombined && p.league ? ` · ${p.league}` : ""} · ${p.appearances} Apps${p.minutes_played ? ` · ${p.minutes_played} mins` : ""}`;
 
-  const liveLeagues = leagues.filter((l) => l.kind !== "cup");
+  const combined = leagues.filter((l) => l.kind === "all");
+  const domestic = leagues.filter((l) => l.kind === "league");
+  const leagueGroups = ["europe", "americas", "asia"].map((g) => ({ g, items: domestic.filter((l) => (l.group || "europe") === g) }));
   const cups = leagues.filter((l) => l.kind === "cup");
   const leagueLabel = isDetailed ? "Premier League (detailed)" : data?.league_name || leagues.find((l) => l.slug === league)?.name || "All leagues";
   const seasonLabel = data?.season || (isDetailed ? "2025/26" : "current season");
@@ -299,7 +295,7 @@ export default function SeasonLeaderboardsPage() {
         <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
           {isDetailed
             ? "Real Premier League 2025/26 appearances, goals, assists, cards and market values (source: transfermarkt-datasets, CC0), with per-90 rates and filters over each player's match log."
-            : "Live goals and assists for the current season across leagues and European cups worldwide (source: ESPN). “All leagues” combines the domestic leagues; MLS, Brazil and Argentina play calendar-year seasons."}
+            : "Live goals, assists and per-90 rates for the current season across leagues and European cups worldwide (source: ESPN). European leagues are ranked apart from the Americas and Asia, whose calendar-year seasons are at a different stage."}
         </p>
       </div>
 
@@ -315,13 +311,24 @@ export default function SeasonLeaderboardsPage() {
             onChange={(e) => chooseLeague(e.target.value)}
             className="w-full sm:w-80 px-3 py-2 rounded border border-cohere-hairline bg-white text-sm focus:outline-none focus:ring-2 focus:ring-cohere-primary/30"
           >
-            <optgroup label="Live — current season">
-              {liveLeagues.map((l) => (
+            <optgroup label="Combined — current season">
+              {combined.map((l) => (
                 <option key={l.slug} value={l.slug}>
-                  {l.kind === "all" ? "🌍 All leagues" : `${l.name} (${l.region})`}
+                  {l.slug === "all" ? "All leagues (seasons at different stages)" : l.name}
                 </option>
               ))}
             </optgroup>
+            {leagueGroups.map(({ g, items }) =>
+              items.length ? (
+                <optgroup key={g} label={GROUP_LABELS[g]}>
+                  {items.map((l) => (
+                    <option key={l.slug} value={l.slug}>
+                      {`${l.name} (${l.region})`}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null
+            )}
             {cups.length > 0 && (
               <optgroup label="European cups — current season">
                 {cups.map((l) => (
@@ -352,7 +359,7 @@ export default function SeasonLeaderboardsPage() {
                     : "bg-white text-cohere-ink border-cohere-hairline hover:bg-cohere-soft-stone"
                 }`}
               >
-                {l.kind === "all" ? "All leagues" : l.name}
+                {l.name}
               </button>
             );
           })}
@@ -395,6 +402,28 @@ export default function SeasonLeaderboardsPage() {
         })}
       </div>
 
+      {!isDetailed && (isPer90 || isCombined) && data && (
+        <div className="text-xs text-cohere-slate space-y-1">
+          {isPer90 && (
+            <p>
+              Per-90 rates use minutes from ESPN for each league&apos;s top 40 scorers and assist providers, and only count players with at
+              least {data.min_minutes_per90 ?? 450} minutes.
+            </p>
+          )}
+          {isPer90 && (data.minutes_loading ?? 0) > 0 && (
+            <p className="text-cohere-coral">
+              Minutes for {data.minutes_loading} players are still loading, so this table may change.{" "}
+              <button type="button" onClick={() => setRefreshKey((k) => k + 1)} className="underline font-semibold">
+                Refresh
+              </button>
+            </p>
+          )}
+          {isCombined && data.seasons && data.seasons.length > 0 && (
+            <p className="font-mono">Seasons: {Array.from(new Set(data.seasons.map((x) => x.season))).join(" · ")}</p>
+          )}
+        </div>
+      )}
+
       {data?.unavailable_leagues && data.unavailable_leagues.length > 0 && (
         <p className="text-xs font-mono text-cohere-slate">
           Not included right now (statistics unavailable): {data.unavailable_leagues.join(", ")}.
@@ -430,14 +459,14 @@ export default function SeasonLeaderboardsPage() {
                     first ? "w-20 h-20 border-2 border-cohere-coral bg-white shadow-md" : "w-16 h-16 border border-cohere-hairline bg-cohere-soft-stone"
                   }`}
                 >
-                  <PlayerPhoto src={photoFor(p)} name={p.name} size={first ? 80 : 64} />
+                  <PlayerPhoto srcs={photosFor(p)} name={p.name} size={first ? 80 : 64} />
                 </div>
                 <div className={`${first ? "text-base" : "text-sm"} font-bold text-cohere-primary truncate max-w-full`}>{p.name}</div>
                 <div className="text-xs text-cohere-slate mt-0.5 flex items-center gap-1 max-w-full">
                   <Crest src={crestFor(p)} alt={p.club} size={14} />
                   <span className="truncate">{p.club}</span>
                 </div>
-                {!isDetailed && league === "all" && p.league && (
+                {isCombined && p.league && (
                   <div className="text-[10px] font-mono text-cohere-slate mt-0.5">{p.league}</div>
                 )}
                 <div className={`${first ? "text-3xl font-display font-medium text-cohere-coral" : "text-2xl font-bold font-mono text-cohere-primary"} mt-2`}>
@@ -485,7 +514,7 @@ export default function SeasonLeaderboardsPage() {
                   </span>
                   <div className="relative w-10 h-10 shrink-0">
                     <div className="w-10 h-10 rounded-full overflow-hidden border border-cohere-hairline bg-cohere-soft-stone">
-                      <PlayerPhoto src={photoFor(p)} name={p.name} size={40} />
+                      <PlayerPhoto srcs={photosFor(p)} name={p.name} size={40} />
                     </div>
                     {crestFor(p) && (
                       <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-white p-0.5 border border-cohere-hairline flex items-center justify-center">
@@ -502,12 +531,32 @@ export default function SeasonLeaderboardsPage() {
                   </div>
                 </div>
 
-                <div className="text-right pl-3 shrink-0">
-                  <div className="text-base font-bold font-mono text-cohere-primary group-hover:text-cohere-coral transition-colors">
-                    {p.stat_value}
-                  </div>
-                  <div className="text-[10px] text-cohere-muted uppercase font-mono font-bold">
-                    {rateFor(p) || activeCategory.unit}
+                <div className="flex items-center gap-3 pl-3 shrink-0">
+                  {!isDetailed && p.player_slug && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pickForCompare(p);
+                      }}
+                      className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-mono font-bold transition-colors ${
+                        compareA?.player_slug === p.player_slug
+                          ? "bg-cohere-primary text-white border-cohere-primary"
+                          : "bg-white text-cohere-slate border-cohere-hairline opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      }`}
+                      title={compareA ? `Compare with ${compareA.name}` : "Compare with another player"}
+                      aria-label={compareA ? `Compare ${p.name} with ${compareA.name}` : `Compare ${p.name}`}
+                    >
+                      <GitCompare size={12} /> {compareA?.player_slug === p.player_slug ? "Selected" : "Compare"}
+                    </button>
+                  )}
+                  <div className="text-right">
+                    <div className="text-base font-bold font-mono text-cohere-primary group-hover:text-cohere-coral transition-colors">
+                      {p.stat_value}
+                    </div>
+                    <div className="text-[10px] text-cohere-muted uppercase font-mono font-bold">
+                      {rateFor(p) || activeCategory.unit}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -517,6 +566,21 @@ export default function SeasonLeaderboardsPage() {
       </div>
 
       <PlayerDetailDrawer player={drawerPlayer} open={drawerPlayer !== null} onClose={() => setDrawerPlayer(null)} />
+
+      {compareA && !compareB && (
+        <div role="status" className="fixed bottom-4 inset-x-0 z-40 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto cohere-card-white shadow-lg px-4 py-2.5 flex items-center gap-3 text-sm">
+            <GitCompare size={16} className="text-cohere-coral" />
+            <span>
+              Comparing <strong>{compareA.name}</strong>: pick a second player
+            </span>
+            <button type="button" onClick={closeCompare} className="p-1 text-cohere-slate hover:text-cohere-primary" aria-label="Cancel comparison">
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+      {compareA && compareB && <PlayerCompareModal a={compareA} b={compareB} onClose={closeCompare} />}
     </div>
   );
 }

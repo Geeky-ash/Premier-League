@@ -4,7 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { CalendarDays, History, Loader2, RotateCcw, Shield, Users, Activity, Radio } from "lucide-react";
-import { ApiError, fetchTeamProfile, TeamFixture, TeamMatch, TeamProfileResponse, TeamResult } from "@/lib/api";
+import { fetchTeamProfile, TeamFixture, TeamMatch, TeamProfileResponse, TeamResult } from "@/lib/api";
+import { useLiveData } from "@/components/LiveDataBits";
 
 const RESULTS_PREVIEW = 12;
 
@@ -160,40 +161,10 @@ export default function TeamPage() {
   const params = useParams();
   const slug = String(params?.slug || "").toLowerCase();
 
-  const [data, setData] = useState<TeamProfileResponse | null>(null);
-  const [error, setError] = useState<{ status: number; message: string } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [attempt, setAttempt] = useState(0);
+  const { data, error, loading, retry } = useLiveData<TeamProfileResponse>(slug, fetchTeamProfile);
   const [competition, setCompetition] = useState("all");
   const [venue, setVenue] = useState<"all" | "H" | "A">("all");
   const [showAll, setShowAll] = useState(false);
-
-  useEffect(() => {
-    if (!slug) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetchTeamProfile(slug)
-      .then((res) => {
-        if (!cancelled) setData(res);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setData(null);
-        // A network failure (server asleep or restarting) has no status and a browser message.
-        setError(
-          err instanceof ApiError
-            ? { status: err.status, message: err.message }
-            : { status: 0, message: "Couldn't reach the server." }
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [slug, attempt]);
 
   useEffect(() => {
     setCompetition("all");
@@ -248,7 +219,7 @@ export default function TeamPage() {
           {!notFound && (
             <button
               type="button"
-              onClick={() => setAttempt((n) => n + 1)}
+              onClick={retry}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-cohere-primary text-white text-sm font-semibold"
             >
               <RotateCcw size={14} /> Try again

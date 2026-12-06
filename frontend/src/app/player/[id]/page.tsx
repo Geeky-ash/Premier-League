@@ -1,531 +1,301 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import Image from "next/image";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import {
-  User,
-  Shield,
-  RotateCcw,
-  Clock,
-  Sparkles,
-  TrendingUp,
-  Activity,
-  Award,
-} from "lucide-react";
-import { fetchGlobalPlayerStats, PlayerProfileStatsResponse } from "@/lib/api";
-import { getGlobalClubCrest, getPlayerPhoto } from "@/lib/logos";
-import GoalShotMap, { ShotEvent } from "@/components/GoalShotMap";
+import { CalendarDays, ListChecks, Shirt } from "lucide-react";
+import { fetchPlayerProfile, PlayerMatch, PlayerProfileResponse, PlayerStatLine } from "@/lib/api";
+import { Crest, ErrorState, LoadingState, RESULT_STYLE, shortDate, useLiveData } from "@/components/LiveDataBits";
 
-export default function PlayerProfilePage() {
+type Column = { key: keyof PlayerStatLine; label: string; title: string };
+
+const SEASON_COLUMNS: Column[] = [
+  { key: "appearances", label: "Apps", title: "Appearances" },
+  { key: "starts", label: "Starts", title: "Starts" },
+  { key: "goals", label: "G", title: "Goals" },
+  { key: "assists", label: "A", title: "Assists" },
+  { key: "shots", label: "Sh", title: "Shots" },
+  { key: "shots_on_target", label: "SoT", title: "Shots on target" },
+  { key: "yellow_cards", label: "YC", title: "Yellow cards" },
+  { key: "red_cards", label: "RC", title: "Red cards" },
+  { key: "saves", label: "Sv", title: "Saves" },
+  { key: "goals_conceded", label: "GC", title: "Goals conceded" },
+];
+
+const MATCH_COLUMNS: Column[] = [
+  { key: "goals", label: "G", title: "Goals" },
+  { key: "assists", label: "A", title: "Assists" },
+  { key: "shots", label: "Sh", title: "Shots" },
+  { key: "shots_on_target", label: "SoT", title: "Shots on target" },
+  { key: "saves", label: "Sv", title: "Saves" },
+  { key: "yellow_cards", label: "YC", title: "Yellow cards" },
+  { key: "red_cards", label: "RC", title: "Red cards" },
+];
+
+const TILES: { key: keyof PlayerStatLine; label: string }[] = [
+  { key: "starts", label: "Starts" },
+  { key: "goals", label: "Goals" },
+  { key: "assists", label: "Assists" },
+  { key: "shots_on_target", label: "Shots on target" },
+  { key: "yellow_cards", label: "Yellow cards" },
+  { key: "red_cards", label: "Red cards" },
+];
+
+const KEEPER_ONLY = new Set<keyof PlayerStatLine>(["saves", "goals_conceded"]);
+
+/** Columns with at least one number; goalkeeper columns only when one is above zero. */
+function present(columns: Column[], rows: PlayerStatLine[]) {
+  return columns.filter((c) => rows.some((r) => (KEEPER_ONLY.has(c.key) ? (r[c.key] ?? 0) > 0 : r[c.key] != null)));
+}
+
+function cell(v: number | null | undefined) {
+  return v == null ? "–" : v;
+}
+
+function StartedBadge({ started }: { started: boolean | null }) {
+  if (started == null) return <span className="text-cohere-muted">–</span>;
+  return (
+    <span
+      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+        started ? "bg-cohere-primary text-white" : "bg-cohere-soft-stone text-cohere-slate"
+      }`}
+    >
+      {started ? "Started" : "Sub"}
+    </span>
+  );
+}
+
+export default function PlayerPage() {
   const params = useParams();
-  const rawId = (params?.id as string) || "lamine-yamal";
+  const id = decodeURIComponent(String(params?.id || ""));
+  const { data, error, loading, retry } = useLiveData<PlayerProfileResponse>(id, fetchPlayerProfile);
+  const [hiddenComps, setHiddenComps] = useState<Record<string, boolean>>({});
+  const [venue, setVenue] = useState<"all" | "H" | "A">("all");
+  const [startsOnly, setStartsOnly] = useState(false);
 
-  const [data, setData] = useState<PlayerProfileStatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const competitions = useMemo(() => Array.from(new Set((data?.matches ?? []).map((m) => m.competition).filter(Boolean))), [data]);
+  const anyStartFlag = (data?.matches ?? []).some((m) => m.started != null);
 
-  // Filter state
-  const [selectedComps, setSelectedComps] = useState<Record<string, boolean>>({
-    "Champions League": true,
-    "La Liga": true,
-    "UEFA Nations League": true,
-    "Trofeo Joan Gamper": true,
-    "World Cup": true,
-    "Friendly International": true,
-    "Copa Del Rey": true,
-    "Super Cup": false,
-    "WC Qualification Europe": false,
-  });
-  const [venue, setVenue] = useState<"all" | "home" | "away">("all");
-  const [startedGame, setStartedGame] = useState(false);
-  const [historySize, setHistorySize] = useState("last_75");
+  const matches = useMemo(
+    () =>
+      (data?.matches ?? []).filter(
+        (m: PlayerMatch) =>
+          !hiddenComps[m.competition] && (venue === "all" || m.venue === venue) && (!startsOnly || m.started === true),
+      ),
+    [data, hiddenComps, venue, startsOnly],
+  );
 
-  useEffect(() => {
-    setLoading(true);
-    fetchGlobalPlayerStats(rawId, startedGame, historySize)
-      .then(setData)
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [rawId, startedGame, historySize]);
-
-  const toggleComp = (comp: string) => {
-    setSelectedComps((prev) => ({
-      ...prev,
-      [comp]: prev[comp] === false ? true : false,
-    }));
-  };
-
-  const resetFilters = () => {
-    setSelectedComps({
-      "Champions League": true,
-      "La Liga": true,
-      "UEFA Nations League": true,
-      "Trofeo Joan Gamper": true,
-      "World Cup": true,
-      "Friendly International": true,
-      "Copa Del Rey": true,
-      "Super Cup": false,
-      "WC Qualification Europe": false,
-    });
-    setVenue("all");
-    setStartedGame(false);
-    setHistorySize("last_75");
-  };
-
-  const filteredHistory = (data?.match_history || []).filter((m) => {
-    if (selectedComps[m.comp] === false) return false;
-    if (venue === "home" && m.venue !== "H") return false;
-    if (venue === "away" && m.venue !== "A") return false;
-    return true;
-  });
-
-  // Derive deterministic shot coordinates for this player from filtered match history
-  const playerShots: ShotEvent[] = filteredHistory
-    .filter((m) => m.shots > 0 || m.goals > 0)
-    .slice(0, 8)
-    .map((m, idx) => {
-      const outcome: ShotEvent["outcome"] =
-        m.goals > 0
-          ? "GOAL"
-          : m.sot > 0
-          ? idx % 3 === 0
-            ? "POST"
-            : "SAVED"
-          : idx % 2 === 0
-          ? "WIDE"
-          : "BLOCKED";
-      const inGoalX = 240 + ((idx * 137) % 520);
-      const inGoalY = outcome === "WIDE" ? 95 : outcome === "POST" ? 132 : 175 + ((idx * 71) % 210);
-      return {
-        id: idx + 1,
-        player: data?.player.name || rawId,
-        team: data?.player.club || "Club",
-        minute: Math.min(89, 12 + idx * 10),
-        half: idx % 2 === 0 ? "1H" : "2H",
-        outcome,
-        x: inGoalX,
-        y: inGoalY,
-        xg: Number((0.12 + ((m.sot + m.goals) * 0.09) % 0.55).toFixed(2)),
-        psxg: Number((outcome === "GOAL" ? 0.68 + (idx % 3) * 0.08 : 0.24 + (idx % 4) * 0.11).toFixed(2)),
-        distanceMeters: Number((8.5 + (idx % 6) * 2.1).toFixed(1)),
-        velocityKmh: Number((82 + (idx % 5) * 6.4).toFixed(1)),
-        trajectoryAngle: idx % 2 === 0 ? "Top Corner Vector" : "Low Driven Strike",
-        bodyPart: idx % 4 === 3 ? "Left Foot" : "Right Foot",
-      };
-    });
-
-  // Helper to render SVG Radar Polygon for the 10 metrics
-  const renderRadarPolygon = (metrics: Record<string, number>) => {
-    const keys = Object.keys(metrics);
-    const totalAxes = keys.length || 7;
-    const center = 140;
-    const radius = 95;
-
-    // Generate concentric rings
-    const rings = [0.25, 0.5, 0.75, 1.0];
-
-    // Compute polygon points from percentiles (0 to 100)
-    const points = keys
-      .map((k, i) => {
-        const val = metrics[k] || 50;
-        const angle = (Math.PI * 2 / totalAxes) * i - Math.PI / 2;
-        const r = (val / 100) * radius;
-        const x = center + r * Math.cos(angle);
-        const y = center + r * Math.sin(angle);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
-
+  if (loading && !data) return <LoadingState text="Loading this season's numbers and match log…" />;
+  if (error || !data) {
     return (
-      <svg className="w-full max-w-[320px] aspect-square mx-auto" viewBox="0 0 280 280">
-        {/* Background Grid Circles / Webs */}
-        {rings.map((ring, idx) => (
-          <circle
-            key={idx}
-            cx={center}
-            cy={center}
-            r={radius * ring}
-            fill="none"
-            stroke="#d9d9dd"
-            strokeDasharray={idx < 3 ? "2 2" : "none"}
-          />
-        ))}
-
-        {/* Axis Spokes */}
-        {keys.map((_, i) => {
-          const angle = (Math.PI * 2 / totalAxes) * i - Math.PI / 2;
-          const x = center + radius * Math.cos(angle);
-          const y = center + radius * Math.sin(angle);
-          return (
-            <line
-              key={i}
-              x1={center}
-              y1={center}
-              x2={x}
-              y2={y}
-              stroke="#e5e7eb"
-            />
-          );
-        })}
-
-        {/* Data Polygon */}
-        <polygon
-          points={points}
-          fill="rgba(255, 119, 89, 0.18)"
-          stroke="#ff7759"
-          strokeWidth="2"
-        />
-
-        {/* Axis Data Points */}
-        {keys.map((k, i) => {
-          const val = metrics[k] || 50;
-          const angle = (Math.PI * 2 / totalAxes) * i - Math.PI / 2;
-          const r = (val / 100) * radius;
-          const x = center + r * Math.cos(angle);
-          const y = center + r * Math.sin(angle);
-          return (
-            <circle
-              key={i}
-              cx={x}
-              cy={y}
-              r="3.5"
-              fill="#ff7759"
-              stroke="#ffffff"
-              strokeWidth="1.5"
-            />
-          );
-        })}
-
-        {/* Labels */}
-        {keys.map((k, i) => {
-          const angle = (Math.PI * 2 / totalAxes) * i - Math.PI / 2;
-          const labelDist = radius + 22;
-          const x = center + labelDist * Math.cos(angle);
-          const y = center + labelDist * Math.sin(angle);
-          return (
-            <text
-              key={i}
-              x={x}
-              y={y + 3}
-              textAnchor="middle"
-              className="fill-cohere-ink text-[9px] font-mono font-bold tracking-tight"
-            >
-              {k}
-            </text>
-          );
-        })}
-      </svg>
+      <ErrorState
+        error={error}
+        notFoundTitle="We couldn't find that player"
+        notFoundHint="Try searching for them by name from the search bar."
+        failTitle="This player page couldn't load"
+        onRetry={retry}
+      />
     );
-  };
+  }
+
+  const { player, season } = data;
+  const seasonCols = present(SEASON_COLUMNS, season.competitions);
+  const matchCols = present(MATCH_COLUMNS, data.matches);
+  const facts = [
+    player.age != null ? { label: "Age", value: `${player.age}${player.date_of_birth ? ` (${player.date_of_birth})` : ""}` } : null,
+    player.height ? { label: "Height", value: player.height } : null,
+    player.weight ? { label: "Weight", value: player.weight } : null,
+  ].filter(Boolean) as { label: string; value: string }[];
 
   return (
     <div className="space-y-6 animate-fade-in pb-16 font-body text-cohere-ink">
-      {/* ── Player Hero Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-cohere-hairline pb-4">
-        <div className="flex items-center gap-4">
-          {/* Player Cutout Photo */}
-          <div className="relative w-16 h-16 rounded-lg bg-cohere-soft-stone border border-cohere-hairline overflow-hidden shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={data?.player.photo || getPlayerPhoto(data?.player.name || rawId)}
-              alt={data?.player.name || rawId}
-              className="w-full h-full object-cover object-top"
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.src = "/fallback-player-avatar.svg";
-              }}
-            />
-          </div>
-          <div>
-            <h1 className="text-2xl md:text-3xl font-display font-medium tracking-tight text-cohere-primary flex items-center gap-2">
-              <span>{data?.player.name || "Lamine Yamal"}</span>
-              <span className="text-base">{data?.player.flag || "⚽"}</span>
-            </h1>
-            <div className="flex items-center gap-2 text-xs text-cohere-slate mt-1 font-mono">
-              <span className="chip-coral font-bold text-[11px]">
-                {data?.player.position || "Midfielder"}
+      {/* ── Header ── */}
+      <div className="cohere-card-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-5">
+        <Crest src={player.photo} name={player.name} size={96} round />
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-cohere-coral flex items-center gap-2">
+            {player.position || "Player"}
+            {player.jersey && (
+              <span className="inline-flex items-center gap-1 text-cohere-slate">
+                <Shirt size={11} /> #{player.jersey}
               </span>
-              <span>•</span>
-              <div className="flex items-center gap-1.5">
-                <div className="relative w-4 h-4 shrink-0">
-                  <Image
-                    src={getGlobalClubCrest(data?.player.club || "FC Barcelona")}
-                    alt={data?.player.club || "FC Barcelona"}
-                    fill
-                    className="object-contain"
-                    unoptimized
-                  />
-                </div>
-                <span className="font-semibold text-cohere-ink">{data?.player.club || "FC Barcelona"}</span>
-              </div>
-              {data?.source === "espn_live" && (
-                <span className="px-2 py-0.5 rounded bg-[#edfce9] text-[#003c33] text-[10px] font-bold">
-                  LIVE TELEMETRY
-                </span>
-              )}
-            </div>
+            )}
           </div>
-        </div>
-
-        {/* Live Season KPI Pill or Scouting Tier */}
-        {data?.season_stats ? (
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 bg-cohere-soft-stone p-2.5 rounded-lg border border-cohere-hairline font-mono text-center">
-            {[
-              { label: "Starts", val: data.season_stats.starts },
-              { label: "Goals", val: data.season_stats.goals },
-              { label: "Assists", val: data.season_stats.assists },
-              { label: "Shots", val: data.season_stats.shots },
-              { label: "SoT", val: data.season_stats.shots_on_target },
-              { label: "YC", val: data.season_stats.yellow_cards },
-            ].map((k) => (
-              <div key={k.label} className="px-2 py-1 bg-white rounded border border-cohere-hairline">
-                <div className="text-[9px] text-cohere-muted uppercase">{k.label}</div>
-                <div className="text-xs font-bold text-cohere-primary">{k.val}</div>
-              </div>
+          <h1 className="text-2xl md:text-3xl font-display font-medium tracking-tight text-cohere-primary">{player.name}</h1>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-cohere-slate">
+            {player.team && (
+              <Link href={`/team/${player.team.slug}`} className="inline-flex items-center gap-1.5 font-medium text-cohere-ink hover:text-cohere-coral">
+                <Crest src={player.team.logo} name={player.team.name} size={18} />
+                {player.team.name}
+              </Link>
+            )}
+            {player.nationality && (
+              <span className="inline-flex items-center gap-1.5">
+                {player.flag && <Crest src={player.flag} name={player.nationality} size={16} />}
+                {player.nationality}
+              </span>
+            )}
+            {facts.map((f) => (
+              <span key={f.label}>
+                <span className="text-cohere-muted">{f.label}:</span> {f.value}
+              </span>
             ))}
           </div>
-        ) : (
-          <div className="flex items-center gap-2 bg-cohere-soft-stone p-2.5 rounded-lg border border-cohere-hairline font-mono">
-            <Award size={18} className="text-cohere-coral" />
-            <div>
-              <div className="text-[10px] text-cohere-muted uppercase font-bold">Scouting Tier</div>
-              <div className="text-xs font-bold text-cohere-primary">Top 2% Worldwide Attacker</div>
-            </div>
-          </div>
-        )}
+        </div>
       </div>
 
-      {/* ── 2-Column: Filters (Left) + Radar Chart (Right) ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Multi-Filter Control Panel */}
-        <div className="lg:col-span-8 space-y-5">
-          <div className="p-4 rounded-lg bg-cohere-soft-stone border border-cohere-hairline space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-              {/* COMPETITIONS Checklist */}
-              <div className="sm:col-span-2">
-                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-cohere-muted mb-2">
-                  Competitions
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {(
-                    data?.competitions || [
-                      "Champions League",
-                      "La Liga",
-                      "UEFA Nations League",
-                      "Trofeo Joan Gamper",
-                      "World Cup",
-                      "Friendly International",
-                      "Copa Del Rey",
-                    ]
-                  ).map((comp) => {
-                    const active = selectedComps[comp] !== false;
-                    return (
-                      <button
-                        key={comp}
-                        type="button"
-                        onClick={() => toggleComp(comp)}
-                        className={`flex items-center gap-1.5 px-3 py-1 rounded-pill text-xs font-mono font-bold transition-all ${
-                          active
-                            ? "bg-cohere-primary text-white"
-                            : "bg-white text-cohere-slate border border-cohere-hairline"
-                        }`}
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-cohere-coral" />
-                        <span>{comp}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* VENUE & OTHER */}
-              <div className="space-y-3 font-mono">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-cohere-muted mb-1.5">
-                    Venue
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setVenue(venue === "home" ? "all" : "home")}
-                      className={`px-3 py-1 rounded-pill text-xs font-bold transition-all ${
-                        venue === "home" || venue === "all"
-                          ? "bg-cohere-primary text-white"
-                          : "bg-white text-cohere-slate border border-cohere-hairline"
-                      }`}
-                    >
-                      Home
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVenue(venue === "away" ? "all" : "away")}
-                      className={`px-3 py-1 rounded-pill text-xs font-bold transition-all ${
-                        venue === "away" || venue === "all"
-                          ? "bg-cohere-primary text-white"
-                          : "bg-white text-cohere-slate border border-cohere-hairline"
-                      }`}
-                    >
-                      Away
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-cohere-muted mb-1.5">
-                    Other
-                  </div>
-                  <label className="flex items-center gap-2 text-xs font-medium text-cohere-ink cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={startedGame}
-                      onChange={(e) => setStartedGame(e.target.checked)}
-                      className="rounded-xs accent-[#ff7759] cursor-pointer"
-                    />
-                    <span>Started game</span>
-                  </label>
-                </div>
-
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-cohere-muted mb-1.5">
-                    History
-                  </div>
-                  <select
-                    value={historySize}
-                    onChange={(e) => setHistorySize(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-sm bg-white border border-cohere-hairline text-xs text-cohere-ink font-bold outline-none cursor-pointer"
-                  >
-                    <option value="last_10">Last 10 games</option>
-                    <option value="last_20">Last 20 games</option>
-                    <option value="last_30">Last 30 games</option>
-                    <option value="last_50">Last 50 games</option>
-                    <option value="last_75">Last 75 games</option>
-                    <option value="full">Full Seasons</option>
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="text-[10px] font-bold text-cohere-slate hover:text-cohere-coral flex items-center gap-1 transition-colors"
-                >
-                  <RotateCcw size={10} /> RESET ALL FILTERS
-                </button>
-              </div>
-            </div>
+      {/* ── Season totals ── */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {TILES.map((t) => (
+          <div key={t.key} className="cohere-card-white p-4">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-cohere-muted">{t.label}</div>
+            <div className="text-2xl font-display font-medium text-cohere-primary mt-1">{cell(season.totals[t.key])}</div>
           </div>
-        </div>
+        ))}
+      </div>
 
-        {/* Right Column: Radar Performance Polygon */}
-        <div className="lg:col-span-4 cohere-card-white p-4">
-          <div className="flex items-center justify-between pb-2 border-b border-cohere-hairline font-mono">
-            <span className="text-xs font-bold uppercase tracking-wider text-cohere-primary">
-              Percentile Radar
-            </span>
-            <span className="text-[10px] text-cohere-coral font-bold">vs Top European Wings</span>
+      {/* ── Season by competition ── */}
+      <section className="cohere-card-white p-0 overflow-hidden">
+        <h2 className="px-4 py-3 bg-cohere-soft-stone border-b border-cohere-hairline text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary flex items-center gap-2">
+          <ListChecks size={14} /> This season by competition
+        </h2>
+        {season.competitions.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-cohere-slate">No appearances recorded this season yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-[10px] font-mono font-bold uppercase text-cohere-muted border-b border-cohere-hairline">
+                  <th className="text-left px-4 py-2">Competition</th>
+                  {seasonCols.map((c) => (
+                    <th key={c.key} className="px-2 py-2 text-center" title={c.title}>
+                      {c.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cohere-hairline">
+                {season.competitions.map((c) => (
+                  <tr key={c.name}>
+                    <td className="px-4 py-2 font-medium">{c.name}</td>
+                    {seasonCols.map((col) => (
+                      <td key={col.key} className="px-2 py-2 text-center font-mono">
+                        {cell(c[col.key])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
+        )}
+      </section>
 
-          <div className="py-2">
-            {data?.radar ? (
-              renderRadarPolygon(data.radar)
-            ) : (
-              <div className="h-56 flex items-center justify-center text-xs text-cohere-muted font-mono">
-                Loading radar visualization...
-              </div>
+      {/* ── Match log ── */}
+      <section className="cohere-card-white p-0 overflow-hidden">
+        <div className="px-4 py-3 bg-cohere-soft-stone border-b border-cohere-hairline space-y-2.5">
+          <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-cohere-primary flex items-center gap-2">
+            <CalendarDays size={14} /> Match log
+          </h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {competitions.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setHiddenComps((prev) => ({ ...prev, [c]: !prev[c] }))}
+                className={`px-3 py-1 rounded-pill text-[11px] font-mono font-bold border ${
+                  hiddenComps[c] ? "bg-white text-cohere-muted border-cohere-hairline line-through" : "bg-cohere-primary text-white border-cohere-primary"
+                }`}
+              >
+                {c}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-cohere-hairline" />
+            {(["all", "H", "A"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setVenue(v)}
+                className={`px-3 py-1 rounded-pill text-[11px] font-mono font-bold border ${
+                  venue === v ? "bg-cohere-ink text-white border-cohere-ink" : "bg-white text-cohere-ink border-cohere-hairline"
+                }`}
+              >
+                {v === "all" ? "Home & away" : v === "H" ? "Home" : "Away"}
+              </button>
+            ))}
+            {anyStartFlag && (
+              <label className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-cohere-ink cursor-pointer">
+                <input type="checkbox" checked={startsOnly} onChange={(e) => setStartsOnly(e.target.checked)} />
+                Starts only
+              </label>
             )}
           </div>
         </div>
-      </div>
-
-      {/* ── Optical Goal Frame Shot Map (Stitch Visualizer) ── */}
-      <div className="mt-8">
-        <GoalShotMap
-          shots={playerShots.length > 0 ? playerShots : undefined}
-          title={`${data?.player.name || "Player"} — Goal Frame Shot Map`}
-          subtitle="Post-Shot Frame Vector Projection & 7.32m x 2.44m Spatial Telemetry"
-        />
-      </div>
-
-      {/* ── Match Log Timeline Ribbon (Bottom) ── */}
-      <div className="cohere-card-white overflow-hidden p-0">
-        <div className="px-4 py-3 bg-cohere-soft-stone border-b border-cohere-hairline flex items-center justify-between font-mono">
-          <span className="text-xs font-bold uppercase tracking-wider text-cohere-primary">
-            Match Log Timeline &amp; Ratings Ribbon
-          </span>
-          <span className="text-[11px] text-cohere-slate font-bold">
-            Showing {filteredHistory.length} out of {data?.match_history.length || 0} games
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="p-12 text-center text-cohere-muted text-xs font-mono">
-            Loading match performance ribbon...
-          </div>
-        ) : filteredHistory.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
-            <div className="text-xs font-mono text-cohere-muted">
-              No appearances match the active competition/venue filters.
-            </div>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="button-pill-outline text-[11px]"
-            >
-              Reset All Filters
-            </button>
-          </div>
+        {matches.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-cohere-slate">
+            {data.matches.length === 0 ? "No matches recorded this season yet." : "No matches fit these filters."}
+          </p>
         ) : (
-          <div className="overflow-x-auto p-4">
-            <div className="flex gap-2 min-w-max pb-2">
-              {filteredHistory.map((m, idx) => (
-                <div
-                  key={idx}
-                  className="flex flex-col items-center justify-between w-14 p-2 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline hover:border-cohere-coral transition-all text-center space-y-1.5"
-                >
-                  {/* Date */}
-                  <span className="text-[10px] font-mono font-bold text-cohere-slate leading-tight">
-                    {m.date}
-                  </span>
-
-                  {/* Opponent Crest */}
-                  <div className="relative w-6 h-6 shrink-0 my-0.5">
-                    <Image
-                      src={getGlobalClubCrest(m.opponent)}
-                      alt={m.opponent}
-                      fill
-                      className="object-contain"
-                      unoptimized
-                    />
-                  </div>
-
-                  {/* Result Score Pill */}
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
-                      m.result === "W"
-                        ? "bg-cohere-deep-green text-white"
-                        : m.result === "L"
-                        ? "bg-cohere-coral text-white"
-                        : "bg-cohere-slate text-white"
-                    }`}
-                  >
-                    {m.score}
-                  </span>
-
-                  {/* Minutes */}
-                  <span className="text-[9px] font-mono font-bold px-1 rounded bg-white text-cohere-slate border border-cohere-hairline">
-                    {m.min}&apos;
-                  </span>
-
-                  {/* Rating */}
-                  <span className="text-[10px] font-mono font-bold text-cohere-coral pt-1 border-t border-cohere-hairline w-full">
-                    {m.rating.toFixed(1)}
-                  </span>
-                </div>
-              ))}
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-[10px] font-mono font-bold uppercase text-cohere-muted border-b border-cohere-hairline">
+                  <th className="text-left px-4 py-2">Date</th>
+                  <th className="text-left px-2 py-2 hidden md:table-cell">Competition</th>
+                  <th className="text-left px-2 py-2">Opponent</th>
+                  <th className="px-2 py-2 text-center">Result</th>
+                  {anyStartFlag && <th className="px-2 py-2 text-center">Role</th>}
+                  {matchCols.map((c) => (
+                    <th key={c.key} className="px-2 py-2 text-center" title={c.title}>
+                      {c.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cohere-hairline">
+                {matches.map((m) => (
+                  <tr key={m.id} className="hover:bg-cohere-soft-stone/30">
+                    <td className="px-4 py-2 font-mono text-xs whitespace-nowrap">{shortDate(m.date)}</td>
+                    <td className="px-2 py-2 text-xs text-cohere-slate hidden md:table-cell">{m.competition}</td>
+                    <td className="px-2 py-2">
+                      <Link href={`/team/${m.opponent.slug}`} className="flex items-center gap-2 min-w-0 hover:text-cohere-coral">
+                        <span className="text-[10px] font-mono text-cohere-muted w-3">{m.venue === "H" ? "vs" : "@"}</span>
+                        <Crest src={m.opponent.logo} name={m.opponent.name} size={18} />
+                        <span className="truncate">{m.opponent.name}</span>
+                      </Link>
+                    </td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      {m.result && (
+                        <span className={`inline-flex w-5 h-5 items-center justify-center rounded text-[10px] font-bold mr-1.5 ${RESULT_STYLE[m.result]}`}>
+                          {m.result}
+                        </span>
+                      )}
+                      <span className="font-mono text-xs">
+                        {m.goals_for != null && m.goals_against != null ? `${m.goals_for}–${m.goals_against}` : "–"}
+                      </span>
+                    </td>
+                    {anyStartFlag && (
+                      <td className="px-2 py-2 text-center">
+                        <StartedBadge started={m.started} />
+                      </td>
+                    )}
+                    {matchCols.map((c) => (
+                      <td key={c.key} className="px-2 py-2 text-center font-mono">
+                        {cell(m[c.key])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-      </div>
+      </section>
+
+      <p className="text-[11px] font-mono text-cohere-slate">
+        Source: {data.source}. ESPN doesn&apos;t publish minutes played or match ratings for most leagues, so they aren&apos;t shown.
+        {anyStartFlag && " Started/Sub is only published for the most recent games."}
+      </p>
     </div>
   );
 }

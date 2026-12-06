@@ -34,6 +34,8 @@ import {
 } from "@/lib/api";
 import { getGlobalClubCrest } from "@/lib/logos";
 import { AnalystSession, clearSession, loadSession, saveSession } from "@/lib/session";
+import AccountSettings from "@/components/AccountSettings";
+import TeamMatchStrip from "@/components/TeamMatchStrip";
 
 const MAX_PLAYERS = 10;
 const AVATAR_SIZE = 256;
@@ -758,7 +760,10 @@ export default function ProfilePage() {
                   <p className="text-[11px] font-mono text-cohere-slate">Open team page →</p>
                 </div>
               </Link>
-            ) : (
+            ) : null}
+            {profile.favoriteTeam && teamSlug ? (
+              <TeamMatchStrip slug={teamSlug} />
+            ) : profile.favoriteTeam ? null : (
               <p className="text-sm text-cohere-slate mt-2">
                 No team chosen yet.{" "}
                 <button type="button" onClick={startEditing} className="text-cohere-primary font-semibold underline">
@@ -875,6 +880,12 @@ export default function ProfilePage() {
           ) : null}
         </section>
       </div>
+
+      <AccountSettings
+        profile={profile}
+        emailAvailable={Boolean(data?.email_available)}
+        onProfile={(p) => setData((prev) => (prev ? { ...prev, profile: p } : prev))}
+      />
     </div>
   );
 }

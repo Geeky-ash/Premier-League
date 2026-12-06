@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { loginAccount, registerAccount } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
@@ -140,15 +141,12 @@ export default function AuthForm({ initialMode = "signin", onAuthenticated }: Pr
                 Password
               </label>
               {mode === "signin" && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setNotice("Password reset isn't available yet. Ask the site administrator to reset your account.")
-                  }
+                <Link
+                  href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`}
                   className="text-[13px] font-medium text-[#1863dc] hover:underline underline-offset-2"
                 >
                   Forgot password?
-                </button>
+                </Link>
               )}
             </div>
             <div className="relative flex items-center">

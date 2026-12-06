@@ -145,17 +145,14 @@ flowchart TD
 
 ---
 
-### 3. `/league/[slug]` — Worldwide League Overview & Standings
-* **Target Audience**: Global football scouts tracking competition standings across 10 international leagues (`premier-league`, `championship`, `la-liga`, `bundesliga`, `serie-a`, `ligue-1`, `champions-league`, `mls`, `saudi-pro-league`, `eredivisie`).
-* **Layout Structure**: 3-Column structured dashboard:
-  - **Column 1 (Left - 5 cols)**: Interactive Standings Table (Sticky header, Rank, Club Badge, MP, W, D, L, PTS, 5-match form history dots).
-  - **Column 2 (Center - 4 cols)**: Matchday Fixtures list grouped by date with referee strictness metrics and H2H modal triggers.
-  - **Column 3 (Right - 3 cols)**: Category Tab Pills + Top 10 Player Leaderboards featuring player cutout photos, club crests, and season metrics.
+### 3. `/league/[slug]` — League Table, Results, Fixtures & Leaders
+* **Target Audience**: Fans and scouts following any of the 21 competitions the leaderboards cover (top European leagues, Brazil, Argentina, MLS, Saudi Pro League, the UEFA cups and more).
+* **Layout Structure**: Header (competition logo, region, season), a live-now strip while games are on, the table (2 cols) beside upcoming fixtures and latest results, then top scorers and most assists.
 * **UI Components**:
-  - League Title Header with official competition crest (`getLeagueCrest`) and season badge.
-  - Interactive Standings rows with router push to `/team/[slug]`.
-  - Player Headshot Cutouts (`getPlayerHeadshot`) with defensive `/fallback-player-avatar.svg` onError handling.
-* **Data Flow**: Fetches `/api/v1/global/league/{slug}/standings` with client-side fallback `getFallbackLeagueOverview(slug)`.
+  - Standings for every group ESPN publishes (MLS conferences, Argentine zones, the Champions League table), with ESPN's qualification and relegation notes as coloured rank badges and a legend.
+  - Results and fixtures from the league's match calendar (the last and next three matchdays; cups scan two weeks back and ten days ahead), kick-offs in the viewer's local time.
+  - Top-10 goal and assist leaders linking to player pages and to `/leaderboards?league={slug}`. Team names link to `/team/[slug]`.
+* **Data Flow**: Fetches `/api/v1/leagues/{slug}` (`backend/services/league_profile.py`, cached 5 minutes, 1 minute while a game is live). Nothing is invented: no fallback data, no form column, no referee figures.
 
 ---
 
@@ -171,15 +168,13 @@ flowchart TD
 
 ---
 
-### 5. `/player/[id]` — Individual Player Dossier & Radar
+### 5. `/player/[id]` — Player Bio, Season Stats & Match Log
 * **Target Audience**: Recruitment departments, data journalists, and fantasy managers.
-* **Layout Structure**: 2-column layout (4 cols Player Bio Card, 8 cols Multi-Axis Radar & Performance Breakdown).
+* **Layout Structure**: Header (photo, position, shirt number, club, nationality, age, height), season total tiles, season stats by competition, and the season's match log.
 * **UI Components**:
-  - High-res portrait cutout with official club badge overlay.
-  - Bio details: Age, Nationality, Position Tag, Market Valuation, Contract Expiry.
-  - Recharts Radar Chart plotting 6 percentile dimensions: Scoring, Playmaking, Carrying, Ball Winning, Aerial Dominance, Discipline.
-  - Historical Match-by-Match Stat Log table.
-* **Data Flow**: Fetches `/api/v1/global/player/{player_id}/stats`.
+  - Season table per competition (appearances, starts, goals, assists, shots, shots on target, cards; saves and goals conceded for goalkeepers).
+  - Match log across every club competition this season, filterable by competition, home/away and starts only, with the result from the player's side and Started/Sub for recent games.
+* **Data Flow**: Fetches `/api/v1/players/{id}` (`backend/services/player_profile.py`, cached 15 minutes). `id` is `espn-<athlete id>-<name>` or a plain name, which is searched on ESPN. ESPN doesn't publish minutes or ratings for most leagues, so the page shows neither, and there is no radar.
 
 ---
 
@@ -243,12 +238,13 @@ flowchart TD
 
 ### 11. `/leaderboards` — Season Multi-Stat Ranking Leaderboards
 * **Target Audience**: Fantasy managers and stat enthusiasts.
-* **Layout Structure**: Filterable table with metric tab navigation (Goals, Assists, xG, Key Passes, Shots on Target, Tackles, Yellow Cards).
+* **Layout Structure**: League selector (combined views "European leagues" (default), "Americas", "Asia", "All leagues"; single leagues grouped by region; European cups; the detailed Premier League dataset) and metric tabs.
 * **UI Components**:
-  - Horizontal metric tab switcher.
-  - Top 20 Ranking Table with rank, player portrait, club badge, minutes played, and stat total.
-  - Pagination and sorting controls.
-* **Data Flow**: Fetches `/api/v1/leaderboards`.
+  - Metric tabs: goals, assists, goals + assists and their per-90 rates (live views); more metrics on the detailed Premier League dataset.
+  - Podium and top-25 table with rank, player photo (curated search photo → ESPN headshot → initials), club badge, league, apps, minutes and rate.
+  - **Compare** on each live row: pick two players to open `PlayerCompareModal` (league numbers side by side plus all-competition totals from `/api/v1/players/{id}`).
+  - Notes for per-90 rules (450+ minutes; each league's top 40 scorers and assist providers) and the seasons included in combined views; a "still loading" notice with Refresh while minutes are being looked up.
+* **Data Flow**: Fetches `/api/v1/leaderboards/leagues` and `/api/v1/leaderboards?league=&category=`. Per-90 requests wait at most 8 s for missing minutes; the rest load in the background, and the 25-minute refresher keeps them cached.
 
 ---
 
@@ -348,7 +344,15 @@ flowchart LR
 | `GET` | `/api/v1/players/stats/filtered` | `position: str`, `club: str`, `min_minutes: int` | Filtered list of player radar vectors |
 | `GET` | `/api/v1/opposition-against` | `team: str = None` | Positional conceded statistics and box entries against |
 | `GET` | `/api/v1/h2h/{home}/{away}` | Path params: `home_team`, `away_team` | `H2HResponse` (Historical wins, draws, recent encounters, xG averages) |
-| `GET` | `/api/v1/leaderboards` | `category: str = "goals"`, `limit: int = 20` | `LeaderboardsResponse` (Top players, clubs, numerical stats) |
+| `GET` | `/api/v1/leaderboards` | `category` (`goals`, `assists`, `goal_contributions`, `goals_per90`, `assists_per90`, `contributions_per90`, …), `league` (`all-europe`, `all-americas`, `all-asia`, `all`, a league slug, or empty for the detailed PL dataset), `limit` | `LeaderboardsResponse` (players with photo, minutes and rates; `seasons`, `min_minutes_per90`, `minutes_loading`) |
+| `GET` | `/api/v1/leaderboards/leagues` | None | Combined views and the 21 competitions, each with `group` (europe / americas / asia) |
+| `POST` | `/api/v1/auth/change-password` | `current_password`, `new_password` (signed in) | New session; every other session ends |
+| `POST` | `/api/v1/auth/forgot-password` | `email` | `202` with the same reply for any address; `503` if no email service is configured |
+| `POST` | `/api/v1/auth/reset-password` | `token`, `new_password` | New session; `400` if the link is invalid, used or older than 30 minutes |
+| `POST` | `/api/v1/auth/delete-account` | `password` (signed in) | `204`; deletes the account and everything linked to it |
+| `PUT` | `/api/v1/profile/goal-alerts` | `mode`: `site`, `email` or `off` | Updated profile |
+| `GET` | `/api/v1/notifications` | None (signed in) | Latest 30 goal alerts, unread count, whether email is available |
+| `POST` | `/api/v1/notifications/read` | None (signed in) | Marks every alert read |
 | `GET` | `/api/v1/inplay/matches` | None | Real-time in-play fixtures with minute, score, and foul counter |
 | `POST` | `/api/v1/alerts/telegram/test` | `TelegramTestRequest` (`chat_id`, `text`) | `TelegramAlertResponse` (`success: bool`, `delivery_status`) |
 | `POST` | `/api/v1/inplay/fouls/subscribe`| `InPlayFoulSubscribeRequest` (`match_id`, `email`, `chat_id`, `threshold`) | `InPlayFoulSubscribeResponse` (`subscribed: bool`) |
@@ -356,7 +360,9 @@ flowchart LR
 | `GET` | `/api/v1/global/leagues` | None | `GlobalLeaguesResponse` (Catalog of 10 supported global competitions) |
 | `GET` | `/api/v1/global/fixtures` | `date: str = None` | `GlobalFixturesResponse` (Fixtures across all 10 leagues) |
 | `GET` | `/api/v1/global/league/{slug}/standings` | Path param: `slug` (e.g. `la-liga`, `champions-league`) | Standings table, 2 matchday fixture groups, 11 player stat categories |
+| `GET` | `/api/v1/leagues/{slug}` | Path param: `slug` (one of the 21 leaderboard competitions) | League page data: standings per group with notes, live games, results, fixtures, goal and assist leaders (ESPN) |
 | `GET` | `/api/v1/teams/{slug}` | Path param: `slug` | Team page data for any club or national team: standing, fixtures, results across competitions, box-score averages, squad (ESPN) |
+| `GET` | `/api/v1/players/{id}` | Path param: `espn-<id>-<name>` or a name | Player page data: bio, season stats per competition, match log across club competitions (ESPN) |
 | `GET` | `/api/v1/global/team/{slug}/stats` | Path param: `slug` | Club profile, rolling match logs, against analytics |
 | `GET` | `/api/v1/global/player/{id}/stats` | Path param: `player_id` | Player radar vector, historical match logs, percentile rankings |
 | `GET` | `/api/v1/global/search` | `q: str` (e.g. `lamine`, `real madrid`) | `GlobalSearchResponse` (Matched players, clubs, competitions) |

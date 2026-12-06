@@ -87,9 +87,11 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
 
 # --- Tokens --------------------------------------------------------------------
 
-def create_token(email: str, ttl_seconds: int = SESSION_TTL_SECONDS) -> Dict[str, Any]:
+def create_token(email: str, ttl_seconds: int = SESSION_TTL_SECONDS, version: int = 0) -> Dict[str, Any]:
+    """A signed session token. `version` is the account's session version: changing or resetting
+    the password bumps it, which ends every token issued before."""
     now = int(time.time())
-    payload = {"sub": email, "iat": now, "exp": now + int(ttl_seconds)}
+    payload = {"sub": email, "iat": now, "exp": now + int(ttl_seconds), "ver": int(version)}
     body = _b64e(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = _b64e(hmac.new(_secret_key(), body.encode("ascii"), hashlib.sha256).digest())
     return {"token": f"{body}.{sig}", "expires_at": payload["exp"]}
@@ -117,13 +119,33 @@ def _bearer(authorization: Optional[str]) -> Optional[str]:
 
 
 def get_current_user_email(authorization: Optional[str] = Header(None)) -> str:
-    """FastAPI dependency: returns the signed-in user's email or raises 401."""
+    """FastAPI dependency: returns the signed-in user's email or raises 401.
+
+    The token must also match the account's current session version, so tokens issued before a
+    password change or reset, or for a deleted account, stop working.
+    """
+    from backend.services.database import db_get_token_version
+
     token = _bearer(authorization)
     payload = decode_token(token) if token else None
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Sign in required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        current = db_get_token_version(payload["sub"])
+    except Exception as exc:
+        logger.error("Session check failed: account database unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Accounts are unavailable right now. Please try again shortly.",
+        )
+    if current is None or int(payload.get("ver", 0)) != current:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has ended. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload["sub"]

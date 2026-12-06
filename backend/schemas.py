@@ -224,6 +224,8 @@ class LeaderboardPlayer(BaseModel):
     team_logo: Optional[str] = None
     league: Optional[str] = None
     per_game_value: Optional[float] = None
+    # A curated photo when ESPN has no headshot for the player.
+    photo: Optional[str] = None
 
 
 class LeaderboardsResponse(BaseModel):
@@ -235,6 +237,11 @@ class LeaderboardsResponse(BaseModel):
     league_name: Optional[str] = None
     live: bool = False
     unavailable_leagues: List[str] = []
+    # Combined views: each league's season, e.g. "2026 MLS" next to "2026-27 Premier League".
+    seasons: List[Dict[str, str]] = []
+    # Per-90 rankings only count players with at least this many minutes.
+    min_minutes_per90: Optional[int] = None
+    minutes_loading: int = 0  # per-90: players whose minutes are still being looked up
 
 
 # --- Alert System Schemas ---

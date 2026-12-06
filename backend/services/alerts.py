@@ -7,6 +7,7 @@ including foul breaches, card thresholds, and matchday incidents.
 import logging
 import os
 import smtplib
+import time
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
@@ -193,6 +194,7 @@ def register_foul_subscription(
         "active": True,
     }
     ACTIVE_FOUL_SUBSCRIPTIONS.append(subscription)
+    invalidate_poller_subscriptions()
     try:
         db_save_subscription(subscription)
     except Exception as exc:
@@ -274,6 +276,37 @@ def get_all_subscriptions(owner_email: Optional[str] = None) -> List[Dict[str, A
         owner = owner_email.strip().lower()
         subs = [s for s in subs if (s.get("owner_email") or "").lower() == owner]
     return subs
+
+
+# The background poller runs every minute. Reading subscriptions from the database each time would
+# keep a free, auto-suspending database (Neon) awake around the clock, so the poller uses this copy,
+# re-read every few hours or right after subscriptions change.
+POLLER_SUBSCRIPTIONS_REFRESH_SECONDS = 6 * 60 * 60
+_poller_subs: Optional[List[Dict[str, Any]]] = None
+_poller_subs_loaded_at = 0.0
+
+
+def subscriptions_for_poller() -> List[Dict[str, Any]]:
+    global _poller_subs, _poller_subs_loaded_at
+    now = time.monotonic()
+    if _poller_subs is None or now - _poller_subs_loaded_at > POLLER_SUBSCRIPTIONS_REFRESH_SECONDS:
+        _poller_subs, _poller_subs_loaded_at = get_all_subscriptions(), now
+    return list(_poller_subs)
+
+
+def invalidate_poller_subscriptions() -> None:
+    global _poller_subs
+    _poller_subs = None
+
+
+def forget_owner_subscriptions(owner_email: str) -> None:
+    """Drops a deleted account's subscriptions from memory (the database rows are deleted separately)."""
+    owner = owner_email.strip().lower()
+    ACTIVE_FOUL_SUBSCRIPTIONS[:] = [
+        s for s in ACTIVE_FOUL_SUBSCRIPTIONS
+        if (s.get("owner_email") or "").lower() != owner and (s.get("email") or "").lower() != owner
+    ]
+    invalidate_poller_subscriptions()
 
 
 def get_dispatch_history(limit: int = 50, chat_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:

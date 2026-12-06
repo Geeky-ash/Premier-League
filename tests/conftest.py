@@ -14,6 +14,9 @@ os.environ["APP_DB_PATH"] = str(_TEST_DB_DIR / "app_state_test.db")
 # Tests must never write to a real database: an empty DATABASE_URL wins over one in .env
 # (backend.main loads .env with setdefault), so the throwaway SQLite file above is used.
 os.environ["DATABASE_URL"] = ""
+# No background ESPN fetches during tests.
+os.environ["WARM_CACHES"] = "0"
+os.environ["GOAL_ALERTS"] = "0"
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +28,8 @@ def _reset_rate_limiters():
         main.alert_send_rate_limit,
         main.alert_write_rate_limit,
         main.profile_write_rate_limit,
+        main.password_reset_rate_limit,
+        main.account_change_rate_limit,
     ):
         limiter.reset()
     yield

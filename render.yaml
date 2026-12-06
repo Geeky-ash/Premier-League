@@ -44,3 +44,18 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      # Optional email for password reset links and goal-alert emails (see DEPLOYMENT.md):
+      # Resend (RESEND_API_KEY + EMAIL_FROM) or SMTP (SMTP_HOST/PORT/USER/PASS).
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      # The site's public address, used in reset links, e.g. https://premier-league-sage.vercel.app
+      - key: FRONTEND_URL
+        sync: false

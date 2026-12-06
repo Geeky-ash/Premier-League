@@ -73,6 +73,23 @@ What the blueprint sets:
    `^https://premier-league(-[a-z0-9-]+)?\.vercel\.app$` (use your Vercel project name). It must
    start with `^https://` and end with `$`, or the backend ignores it.
 
+## 4b. Email (optional): password reset and goal-alert emails
+
+Without email, everything else works: "Forgot password?" says reset by email isn't set up, and goal
+alerts appear under the bell on the site only. To turn email on, add these in Render → your service →
+**Environment**, then save (Render restarts the service):
+
+| Variable | Example | Notes |
+| :--- | :--- | :--- |
+| `FRONTEND_URL` | `https://premier-league.vercel.app` | Where reset links and alert emails point |
+| `RESEND_API_KEY` | from resend.com → API Keys | Option 1. Free tier: 3,000 emails a month |
+| `EMAIL_FROM` | `PlayerStats <alerts@yourdomain.com>` | Must be on a domain you verified in Resend |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | `smtp.gmail.com`, `587`, your address, an app password | Option 2, used when `RESEND_API_KEY` is empty |
+
+Until you verify a domain, Resend only delivers to the email address of your own Resend account, so
+other people's reset emails would not arrive. A Gmail app password (Google Account → Security →
+App passwords, needs 2-step verification) or Brevo's free SMTP works without a domain.
+
 ## 5. Check it works
 
 - Open the Vercel address. If the backend was asleep, the first load can take about a minute.
@@ -90,9 +107,11 @@ What the blueprint sets:
   Thursdays, which redeploys the backend with them. Accounts are unaffected because they live in Neon.
 - Vercel also rebuilds on those data commits; that is harmless. To skip it, set Vercel's
   *Ignored Build Step* to `git diff --quiet HEAD^ HEAD -- .` (it runs inside `frontend/`).
-- Optional, to avoid the one-minute wake-up: a free uptime monitor (e.g. UptimeRobot) requesting
-  `/api/v1/health` every 10 minutes keeps the backend awake. Render's free plan includes 750 hours a
-  month, enough for one service running all month.
+- The repository's **Keep backend awake** workflow requests `/api/v1/health` every 10 minutes so the
+  backend doesn't sleep (set the repository variable `KEEP_ALIVE_URL` if your address differs).
+  Render's free plan includes 750 hours a month, enough for one service running all month. The
+  health check and the per-minute alert pollers don't query the database, so Neon still sleeps
+  when nobody is using the site.
 
 ---
 

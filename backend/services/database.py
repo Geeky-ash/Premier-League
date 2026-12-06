@@ -20,6 +20,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import secrets
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional, Sequence
@@ -96,6 +97,32 @@ _SCHEMA = [
         updated_at TEXT NOT NULL
     )
     """,
+    # Password-reset links: only a SHA-256 of the token is stored, so a database leak can't be
+    # used to reset passwords. One unused link per account; links expire after 30 minutes.
+    """
+    CREATE TABLE IF NOT EXISTS password_resets (
+        token_hash TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at TEXT,
+        created_at TEXT NOT NULL
+    )
+    """,
+    # In-site notifications, e.g. "your team scored". event_key makes each goal arrive once.
+    """
+    CREATE TABLE IF NOT EXISTS user_notifications (
+        id {autoid},
+        email TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        href TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        read_at TEXT,
+        UNIQUE (email, event_key)
+    )
+    """,
 ]
 
 # Columns added after the first schema version: (table, column, type).
@@ -106,6 +133,10 @@ _ADDED_COLUMNS = [
     # Favourite team from the worldwide search: its team-page slug and crest image URL.
     ("user_profiles", "favorite_team_slug", "TEXT"),
     ("user_profiles", "favorite_team_crest", "TEXT"),
+    # Bumped when the password changes or the account is reset, which ends every older session.
+    ("analyst_users", "token_version", "INTEGER"),
+    # Goal alerts for the favourite team and players: 'site' (default), 'email' (site + email) or 'off'.
+    ("user_profiles", "goal_alerts", "TEXT"),
 ]
 
 
@@ -409,22 +440,25 @@ def db_create_user(email: str, name: str, password_hash: str) -> Dict[str, Any]:
         # first leaves this upsert with nothing to update.
         cur = conn.execute(
             """
-            INSERT INTO analyst_users (email, name, provider, signed_in_at, password_hash, created_at)
-            VALUES (?, ?, 'credentials', ?, ?, ?)
+            INSERT INTO analyst_users (email, name, provider, signed_in_at, password_hash, created_at, token_version)
+            VALUES (?, ?, 'credentials', ?, ?, ?, ?)
             ON CONFLICT (email) DO UPDATE SET
                 name = excluded.name,
                 provider = excluded.provider,
                 signed_in_at = excluded.signed_in_at,
                 password_hash = excluded.password_hash,
-                created_at = excluded.created_at
+                created_at = excluded.created_at,
+                token_version = excluded.token_version
             WHERE analyst_users.password_hash IS NULL OR analyst_users.password_hash = ''
             """,
-            (clean_email, display, now, password_hash, now),
+            # A random starting version, so tokens left from a deleted account with the same email
+            # don't work for the new one.
+            (clean_email, display, now, password_hash, now, secrets.randbelow(1_000_000_000)),
         )
         if cur.rowcount == 0:
             raise UserExistsError(clean_email)
         created = conn.execute("SELECT * FROM analyst_users WHERE email = ?", (clean_email,)).fetchone()
-    return _public_user(created)
+    return {**_public_user(created), "token_version": int(created["token_version"] or 0)}
 
 
 def db_get_user_with_hash(email: str) -> Optional[Dict[str, Any]]:
@@ -436,7 +470,7 @@ def db_get_user_with_hash(email: str) -> Optional[Dict[str, Any]]:
         ).fetchone()
     if not row:
         return None
-    return {**_public_user(row), "password_hash": row["password_hash"]}
+    return {**_public_user(row), "password_hash": row["password_hash"], "token_version": int(row["token_version"] or 0)}
 
 
 def db_touch_login(email: str) -> None:
@@ -480,6 +514,7 @@ def db_get_profile(email: str) -> Optional[Dict[str, Any]]:
         "favoriteTeamCrest": (prof["favorite_team_crest"] or "") if prof else "",
         "favoritePlayers": players if isinstance(players, list) else [],
         "avatar": prof["avatar"] if prof else None,
+        "goalAlerts": (prof["goal_alerts"] if prof and prof["goal_alerts"] in GOAL_ALERT_MODES else "site"),
         "updatedAt": prof["updated_at"] if prof else None,
     }
 
@@ -582,3 +617,189 @@ def db_toggle_favorite(user_email: str, item: Dict[str, Any]) -> List[Dict[str, 
                 (u, item_id, item["name"], item["type"], item["subtitle"], item["href"], now),
             )
     return db_list_favorites(u)
+
+
+# --------------------------------------------------------------------------------------------
+# Passwords, sessions, account deletion
+# --------------------------------------------------------------------------------------------
+
+
+def db_get_token_version(email: str) -> Optional[int]:
+    """The account's current session version; None if there is no password account."""
+    init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT password_hash, token_version FROM analyst_users WHERE email = ?", (email.strip().lower(),)
+        ).fetchone()
+    if not row or not row["password_hash"]:
+        return None
+    return int(row["token_version"] or 0)
+
+
+def db_set_password(email: str, password_hash: str) -> Optional[int]:
+    """Stores a new password hash and ends older sessions; returns the new session version."""
+    init_db()
+    clean = email.strip().lower()
+    with _connect() as conn:
+        cur = conn.execute(
+            "UPDATE analyst_users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1 "
+            "WHERE email = ? AND password_hash IS NOT NULL AND password_hash <> ''",
+            (password_hash, clean),
+        )
+        if cur.rowcount == 0:
+            return None
+        conn.execute("DELETE FROM password_resets WHERE email = ?", (clean,))
+        row = conn.execute("SELECT token_version FROM analyst_users WHERE email = ?", (clean,)).fetchone()
+    return int(row["token_version"] or 0)
+
+
+def db_create_password_reset(email: str, token_hash: str, expires_at: int) -> bool:
+    """Saves a reset link for an existing password account (replacing older ones); False if none."""
+    init_db()
+    clean = email.strip().lower()
+    now = datetime.now(timezone.utc)
+    with _connect() as conn:
+        user = conn.execute(
+            "SELECT password_hash FROM analyst_users WHERE email = ?", (clean,)
+        ).fetchone()
+        if not user or not user["password_hash"]:
+            return False
+        conn.execute(
+            "DELETE FROM password_resets WHERE email = ? OR expires_at < ?", (clean, int(now.timestamp()))
+        )
+        conn.execute(
+            "INSERT INTO password_resets (token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (token_hash, clean, int(expires_at), now.isoformat()),
+        )
+    return True
+
+
+def db_use_password_reset(token_hash: str) -> Optional[str]:
+    """Marks a reset link used and returns its email; None if unknown, used or expired."""
+    init_db()
+    now = datetime.now(timezone.utc)
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT email, expires_at, used_at FROM password_resets WHERE token_hash = ?", (token_hash,)
+        ).fetchone()
+        if not row or row["used_at"] or int(row["expires_at"]) < int(now.timestamp()):
+            return None
+        # The used_at condition makes this atomic: the same link can't be used twice at once.
+        cur = conn.execute(
+            "UPDATE password_resets SET used_at = ? WHERE token_hash = ? AND used_at IS NULL",
+            (now.isoformat(), token_hash),
+        )
+        if cur.rowcount == 0:
+            return None
+    return row["email"]
+
+
+def db_delete_user(email: str) -> bool:
+    """Deletes the account and everything stored for it; False if there was no such account."""
+    init_db()
+    clean = email.strip().lower()
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM analyst_users WHERE email = ?", (clean,)).fetchone():
+            return False
+        conn.execute("DELETE FROM favorites WHERE user_email = ?", (clean,))
+        conn.execute("DELETE FROM user_profiles WHERE email = ?", (clean,))
+        conn.execute("DELETE FROM password_resets WHERE email = ?", (clean,))
+        conn.execute("DELETE FROM user_notifications WHERE email = ?", (clean,))
+        conn.execute("DELETE FROM alert_dispatch_log WHERE recipient = ?", (clean,))
+        conn.execute("DELETE FROM foul_subscriptions WHERE owner_email = ? OR email = ?", (clean, clean))
+        conn.execute("DELETE FROM analyst_users WHERE email = ?", (clean,))
+    return True
+
+
+# --------------------------------------------------------------------------------------------
+# Goal alerts and notifications
+# --------------------------------------------------------------------------------------------
+
+GOAL_ALERT_MODES = ("site", "email", "off")
+
+
+def db_list_goal_alert_subscribers() -> List[Dict[str, Any]]:
+    """Accounts with goal alerts on and a favourite team or players: email, mode, team, players."""
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT email, goal_alerts, favorite_team, favorite_team_slug, favorite_players FROM user_profiles"
+        ).fetchall()
+    out = []
+    for r in rows:
+        mode = r["goal_alerts"] if r["goal_alerts"] in GOAL_ALERT_MODES else "site"
+        try:
+            players = json.loads(r["favorite_players"] or "[]")
+        except (TypeError, ValueError):
+            players = []
+        if mode == "off" or not (r["favorite_team"] or players):
+            continue
+        out.append({
+            "email": r["email"],
+            "mode": mode,
+            "team": r["favorite_team"] or "",
+            "team_slug": r["favorite_team_slug"] or "",
+            "players": players if isinstance(players, list) else [],
+        })
+    return out
+
+
+def db_set_goal_alerts(email: str, mode: str) -> bool:
+    """Turns goal alerts off, on (site) or on with email; False if the account does not exist."""
+    if mode not in GOAL_ALERT_MODES:
+        raise ValueError(mode)
+    init_db()
+    clean = email.strip().lower()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM analyst_users WHERE email = ?", (clean,)).fetchone():
+            return False
+        _ensure_profile_row(conn, clean, now)
+        conn.execute("UPDATE user_profiles SET goal_alerts = ? WHERE email = ?", (mode, clean))
+    return True
+
+
+def db_add_notification(email: str, event_key: str, kind: str, title: str, body: str, href: str = "") -> bool:
+    """Stores a notification once per (email, event_key); True if it is new."""
+    init_db()
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO user_notifications (email, event_key, kind, title, body, href, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (email, event_key) DO NOTHING
+            """,
+            (email.strip().lower(), event_key, kind, title, body, href, datetime.now(timezone.utc).isoformat()),
+        )
+    return cur.rowcount > 0
+
+
+def db_list_notifications(email: str, limit: int = 30) -> List[Dict[str, Any]]:
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, kind, title, body, href, created_at, read_at FROM user_notifications "
+            "WHERE email = ? ORDER BY id DESC LIMIT ?",
+            (email.strip().lower(), int(limit)),
+        ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "kind": r["kind"],
+            "title": r["title"],
+            "body": r["body"],
+            "href": r["href"],
+            "created_at": r["created_at"],
+            "read": bool(r["read_at"]),
+        }
+        for r in rows
+    ]
+
+
+def db_mark_notifications_read(email: str) -> None:
+    init_db()
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE user_notifications SET read_at = ? WHERE email = ? AND read_at IS NULL",
+            (datetime.now(timezone.utc).isoformat(), email.strip().lower()),
+        )

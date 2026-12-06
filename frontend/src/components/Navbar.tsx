@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import NotificationBell from "@/components/NotificationBell";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { GLOBAL_LEAGUES, getLeagueLogo, getLeagueFallbackLogo } from "@/lib/logos";
@@ -477,6 +478,8 @@ export default function Navbar() {
                 </div>
               )}
             </div>
+
+            {session && <NotificationBell key={session.email} />}
 
             {/* Global Search Button */}
             <button
