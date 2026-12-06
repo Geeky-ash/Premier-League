@@ -4,6 +4,7 @@ Stores application state that must survive restarts:
 - In-play foul alert subscriptions and the dispatch log
 - Background poller deduplication keys (prevents duplicate Telegram alerts)
 - Analyst accounts and starred favorites
+- Profile details: bio, location, favourite team and players, profile photo
 
 Two storage engines, one set of queries:
 - PostgreSQL when DATABASE_URL is set (e.g. a free Neon database), for hosts whose disk is wiped on
@@ -80,6 +81,19 @@ _SCHEMA = [
         href TEXT NOT NULL,
         created_at TEXT NOT NULL,
         PRIMARY KEY (user_email, item_id)
+    )
+    """,
+    # One row per account, created on first save. The photo is a small data: URL (the browser
+    # shrinks it to 256x256 first), kept here because free hosts such as Render have no lasting disk.
+    """
+    CREATE TABLE IF NOT EXISTS user_profiles (
+        email TEXT PRIMARY KEY,
+        bio TEXT NOT NULL DEFAULT '',
+        location TEXT NOT NULL DEFAULT '',
+        favorite_team TEXT NOT NULL DEFAULT '',
+        favorite_players TEXT NOT NULL DEFAULT '[]',
+        avatar TEXT,
+        updated_at TEXT NOT NULL
     )
     """,
 ]
@@ -438,6 +452,81 @@ def db_get_user(email: str) -> Optional[Dict[str, Any]]:
             "SELECT * FROM analyst_users WHERE email = ?", (email.strip().lower(),)
         ).fetchone()
     return _public_user(row) if row else None
+
+
+def db_get_profile(email: str) -> Optional[Dict[str, Any]]:
+    """The account plus its profile details; None if there is no such account."""
+    init_db()
+    clean = email.strip().lower()
+    with _connect() as conn:
+        user = conn.execute("SELECT * FROM analyst_users WHERE email = ?", (clean,)).fetchone()
+        if not user:
+            return None
+        prof = conn.execute("SELECT * FROM user_profiles WHERE email = ?", (clean,)).fetchone()
+    try:
+        players = json.loads(prof["favorite_players"]) if prof else []
+    except (TypeError, ValueError):
+        players = []
+    return {
+        **_public_user(user),
+        "createdAt": user["created_at"],
+        "bio": prof["bio"] if prof else "",
+        "location": prof["location"] if prof else "",
+        "favoriteTeam": prof["favorite_team"] if prof else "",
+        "favoritePlayers": players if isinstance(players, list) else [],
+        "avatar": prof["avatar"] if prof else None,
+        "updatedAt": prof["updated_at"] if prof else None,
+    }
+
+
+def _ensure_profile_row(conn: _Conn, email: str, now: str) -> None:
+    conn.execute(
+        "INSERT INTO user_profiles (email, updated_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING",
+        (email, now),
+    )
+
+
+def db_update_profile(
+    email: str,
+    name: str,
+    bio: str,
+    location: str,
+    favorite_team: str,
+    favorite_players: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Saves the editable profile details (not the photo); None if the account does not exist."""
+    init_db()
+    clean = email.strip().lower()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        cur = conn.execute("UPDATE analyst_users SET name = ? WHERE email = ?", (name, clean))
+        if cur.rowcount == 0:
+            return None
+        _ensure_profile_row(conn, clean, now)
+        conn.execute(
+            """
+            UPDATE user_profiles
+            SET bio = ?, location = ?, favorite_team = ?, favorite_players = ?, updated_at = ?
+            WHERE email = ?
+            """,
+            (bio, location, favorite_team, json.dumps(favorite_players), now, clean),
+        )
+    return db_get_profile(clean)
+
+
+def db_set_avatar(email: str, avatar: Optional[str]) -> bool:
+    """Stores (or with None removes) the profile photo; False if the account does not exist."""
+    init_db()
+    clean = email.strip().lower()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM analyst_users WHERE email = ?", (clean,)).fetchone():
+            return False
+        _ensure_profile_row(conn, clean, now)
+        conn.execute(
+            "UPDATE user_profiles SET avatar = ?, updated_at = ? WHERE email = ?", (avatar, now, clean)
+        )
+    return True
 
 
 def db_list_favorites(user_email: str = "guest") -> List[Dict[str, Any]]:

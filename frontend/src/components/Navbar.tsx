@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { GLOBAL_LEAGUES, getLeagueLogo, getLeagueFallbackLogo } from "@/lib/logos";
-import { fetchLiveNews } from "@/lib/api";
+import { fetchLiveNews, fetchProfile, ApiError } from "@/lib/api";
 import {
   FavoriteItem,
   AnalystSession,
@@ -84,6 +84,30 @@ export default function Navbar() {
   const leaguesRef = useRef<HTMLDivElement>(null);
   const propsRef = useRef<HTMLDivElement>(null);
   const favoritesRef = useRef<HTMLDivElement>(null);
+  const [avatar, setAvatar] = useState<string | null>(null);
+
+  // Profile photo for the signed-in chip; refreshed when the profile page changes it.
+  useEffect(() => {
+    if (!session) {
+      setAvatar(null);
+      return;
+    }
+    let cancelled = false;
+    fetchProfile()
+      .then((res) => {
+        if (!cancelled) setAvatar(res.profile.avatar);
+      })
+      .catch((err) => {
+        // An expired or revoked token: sign out locally so the UI does not claim a session.
+        if (!cancelled && err instanceof ApiError && err.status === 401) clearSession();
+      });
+    const onProfile = (e: Event) => setAvatar((e as CustomEvent).detail?.avatar ?? null);
+    window.addEventListener("playerstats:profile-updated", onProfile);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("playerstats:profile-updated", onProfile);
+    };
+  }, [session?.email]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setFavorites(loadFavorites());
@@ -471,12 +495,20 @@ export default function Navbar() {
             {session ? (
               <div className="flex items-center gap-1.5">
                 <Link
-                  href="/auth"
-                  className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#edfce9] border border-[#003c33]/20 text-[#003c33] font-mono text-xs font-bold hover:opacity-90 transition-opacity"
-                  title={`Signed in as ${session.email}`}
+                  href="/profile"
+                  className="flex items-center gap-1.5 pl-1 pr-1 sm:pr-2.5 py-1 rounded-full sm:rounded bg-[#edfce9] border border-[#003c33]/20 text-[#003c33] font-mono text-xs font-bold hover:opacity-90 transition-opacity"
+                  title={`Your profile (${session.email})`}
+                  aria-label="Your profile"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#003c33]" />
-                  <span className="max-w-[100px] truncate">{session.name}</span>
+                  {avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={avatar} alt="" className="w-6 h-6 rounded-full object-cover" />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-[#003c33] text-white text-[10px] flex items-center justify-center">
+                      {(session.name || session.email).trim().charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="hidden sm:inline max-w-[100px] truncate">{session.name}</span>
                 </Link>
                 <button
                   type="button"
@@ -531,6 +563,11 @@ export default function Navbar() {
               <Link href="/" className="p-2 rounded bg-surface-container-low font-semibold text-on-surface">
                 Fixtures &amp; Hub
               </Link>
+              {session && (
+                <Link href="/profile" className="p-2 rounded bg-surface-container-low font-semibold text-on-surface">
+                  My Profile
+                </Link>
+              )}
               <Link href="/inplay-fouls" className="p-2 rounded bg-surface-container-low font-semibold text-on-surface">
                 In-Play Fouls (6)
               </Link>

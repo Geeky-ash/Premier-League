@@ -1183,3 +1183,104 @@ export async function fetchLiveMatchPreview(
   return res.json();
 }
 
+
+/* ── User profile ── */
+
+export interface FavoritePlayerRef {
+  /** Player slug used by /player/[id], e.g. "bukayo-saka". */
+  id: string;
+  name: string;
+  club: string;
+}
+
+export interface UserProfile {
+  email: string;
+  name: string;
+  provider: "credentials";
+  signedInAt: string;
+  createdAt: string | null;
+  bio: string;
+  location: string;
+  favoriteTeam: string;
+  favoritePlayers: FavoritePlayerRef[];
+  /** data: URL of the profile photo, or null. */
+  avatar: string | null;
+  updatedAt: string | null;
+}
+
+export interface ProfileResponse {
+  profile: UserProfile;
+  favorites?: { id: string; name: string; type: "player" | "team"; subtitle: string; href: string }[];
+}
+
+export interface ProfileNewsItem {
+  headline: string;
+  link: string;
+  source: string;
+  pub_date: string;
+  timestamp: string;
+}
+
+export interface ProfileNewsGroup {
+  name: string;
+  items: ProfileNewsItem[];
+  source: "live" | "fallback";
+}
+
+export interface ProfileNewsResponse {
+  team: ProfileNewsGroup | null;
+  players: ProfileNewsGroup[];
+}
+
+export function slugify(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export async function fetchProfile(): Promise<ProfileResponse> {
+  const res = await fetch(`${API_BASE}/profile`, { cache: "no-store", headers: { ...authHeaders() } });
+  if (!res.ok) throw await apiError(res, "Could not load your profile");
+  return res.json();
+}
+
+export async function updateProfile(payload: {
+  name: string;
+  bio: string;
+  location: string;
+  favorite_team: string;
+  favorite_players: FavoritePlayerRef[];
+}): Promise<ProfileResponse> {
+  const res = await fetch(`${API_BASE}/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await apiError(res, "Could not save your profile");
+  return res.json();
+}
+
+export async function uploadAvatar(dataUrl: string): Promise<ProfileResponse> {
+  const res = await fetch(`${API_BASE}/profile/avatar`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ image: dataUrl }),
+  });
+  if (!res.ok) throw await apiError(res, "Could not upload the photo");
+  return res.json();
+}
+
+export async function removeAvatar(): Promise<ProfileResponse> {
+  const res = await fetch(`${API_BASE}/profile/avatar`, { method: "DELETE", headers: { ...authHeaders() } });
+  if (!res.ok) throw await apiError(res, "Could not remove the photo");
+  return res.json();
+}
+
+export async function fetchProfileNews(): Promise<ProfileNewsResponse> {
+  const res = await fetch(`${API_BASE}/profile/news`, { cache: "no-store", headers: { ...authHeaders() } });
+  if (!res.ok) throw await apiError(res, "Could not load your news");
+  return res.json();
+}

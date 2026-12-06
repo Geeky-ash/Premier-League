@@ -20,7 +20,12 @@ os.environ["DATABASE_URL"] = ""
 def _reset_rate_limiters():
     from backend import main
 
-    for limiter in (main.auth_rate_limit, main.alert_send_rate_limit, main.alert_write_rate_limit):
+    for limiter in (
+        main.auth_rate_limit,
+        main.alert_send_rate_limit,
+        main.alert_write_rate_limit,
+        main.profile_write_rate_limit,
+    ):
         limiter.reset()
     yield
 

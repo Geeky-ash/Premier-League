@@ -117,3 +117,25 @@ def test_postgres_reconnects_after_server_drops_the_connection(engine):
         admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
     assert db.db_get_user("idle@example.com")["name"] == "Idle"
     assert db._pg_conn.info.backend_pid != pid
+
+
+def test_profile_round_trip(engine):
+    db.init_db()
+    db.db_create_user("fan@example.com", "Fan", "hash")
+    empty = db.db_get_profile("FAN@example.com")
+    assert empty["favoriteTeam"] == "" and empty["favoritePlayers"] == [] and empty["avatar"] is None
+
+    players = [{"id": "bukayo-saka", "name": "Bukayo Saka", "club": "Arsenal"}]
+    saved = db.db_update_profile("fan@example.com", "Gooner", "bio", "London", "Arsenal", players)
+    assert saved["name"] == "Gooner" and saved["favoritePlayers"] == players
+
+    assert db.db_set_avatar("fan@example.com", "data:image/png;base64,AAAA") is True
+    db.db_update_profile("fan@example.com", "Gooner", "new bio", "London", "Arsenal", players)
+    got = db.db_get_profile("fan@example.com")
+    assert got["avatar"] == "data:image/png;base64,AAAA" and got["bio"] == "new bio"
+    assert db.db_set_avatar("fan@example.com", None) is True
+    assert db.db_get_profile("fan@example.com")["avatar"] is None
+
+    assert db.db_get_profile("nobody@example.com") is None
+    assert db.db_update_profile("nobody@example.com", "x", "", "", "", []) is None
+    assert db.db_set_avatar("nobody@example.com", None) is False
