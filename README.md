@@ -287,7 +287,7 @@ All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **103 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, personalised news), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **104 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, personalised news), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash

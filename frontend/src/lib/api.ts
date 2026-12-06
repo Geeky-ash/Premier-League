@@ -1241,8 +1241,29 @@ export function slugify(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * fetch() for the profile calls, which are all safe to repeat (reads, or saves that overwrite the
+ * same values). A network-level failure (the browser's "Failed to fetch": connection dropped, the
+ * free server restarting, a blocked reply) is retried once, then reported in plain words.
+ */
+async function profileFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    try {
+      return await fetch(url, init);
+    } catch {
+      throw new ApiError(
+        0,
+        "Couldn't reach the server. It may be starting up or restarting; wait a minute and try again."
+      );
+    }
+  }
+}
+
 export async function fetchProfile(): Promise<ProfileResponse> {
-  const res = await fetch(`${API_BASE}/profile`, { cache: "no-store", headers: { ...authHeaders() } });
+  const res = await profileFetch(`${API_BASE}/profile`, { cache: "no-store", headers: { ...authHeaders() } });
   if (!res.ok) throw await apiError(res, "Could not load your profile");
   return res.json();
 }
@@ -1254,7 +1275,7 @@ export async function updateProfile(payload: {
   favorite_team: string;
   favorite_players: FavoritePlayerRef[];
 }): Promise<ProfileResponse> {
-  const res = await fetch(`${API_BASE}/profile`, {
+  const res = await profileFetch(`${API_BASE}/profile`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
@@ -1264,7 +1285,7 @@ export async function updateProfile(payload: {
 }
 
 export async function uploadAvatar(dataUrl: string): Promise<ProfileResponse> {
-  const res = await fetch(`${API_BASE}/profile/avatar`, {
+  const res = await profileFetch(`${API_BASE}/profile/avatar`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ image: dataUrl }),
@@ -1274,13 +1295,13 @@ export async function uploadAvatar(dataUrl: string): Promise<ProfileResponse> {
 }
 
 export async function removeAvatar(): Promise<ProfileResponse> {
-  const res = await fetch(`${API_BASE}/profile/avatar`, { method: "DELETE", headers: { ...authHeaders() } });
+  const res = await profileFetch(`${API_BASE}/profile/avatar`, { method: "DELETE", headers: { ...authHeaders() } });
   if (!res.ok) throw await apiError(res, "Could not remove the photo");
   return res.json();
 }
 
 export async function fetchProfileNews(): Promise<ProfileNewsResponse> {
-  const res = await fetch(`${API_BASE}/profile/news`, { cache: "no-store", headers: { ...authHeaders() } });
+  const res = await profileFetch(`${API_BASE}/profile/news`, { cache: "no-store", headers: { ...authHeaders() } });
   if (!res.ok) throw await apiError(res, "Could not load your news");
   return res.json();
 }

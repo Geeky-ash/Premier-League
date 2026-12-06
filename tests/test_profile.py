@@ -185,3 +185,21 @@ def test_google_news_parsing_and_ranking():
     assert ranked[0]["headline"] == "Spurs edge derby"
     assert profile_news.headline_keywords("Bukayo Saka", "player") == ["Bukayo Saka", "Saka"]
     assert profile_news.headline_keywords("Manchester United", "team") == ["Manchester United", "Man Utd", "Man United"]
+
+
+def test_server_error_is_json_and_keeps_cors_headers(client, user, monkeypatch):
+    """A crash must still reach the browser as a readable error, not a bare "Failed to fetch"."""
+    from backend.services import database
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(database, "db_update_profile", boom)
+    res = client.put(
+        "/api/v1/profile",
+        headers={**user["headers"], "Origin": "http://localhost:3000"},
+        json={"name": "Fan"},
+    )
+    assert res.status_code == 500
+    assert res.json()["detail"].startswith("The server hit an unexpected error")
+    assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"

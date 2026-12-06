@@ -327,6 +327,22 @@ def _cors_origin_regex() -> Optional[str]:
     return raw
 
 
+@app.middleware("http")
+async def _json_errors_with_cors(request, call_next):
+    """Turns an unhandled error into a JSON 500 that still passes through the CORS middleware.
+
+    Without this, Starlette answers crashes from its outermost layer, outside CORS, so the browser
+    sees a reply with no Access-Control-Allow-Origin header and reports only "Failed to fetch".
+    Registered before CORSMiddleware, so it sits inside it.
+    """
+    try:
+        return await call_next(request)
+    except Exception:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=500, content={"detail": "The server hit an unexpected error. Please try again."})
+
+
 # Auth uses bearer tokens in the Authorization header, not cookies, so credentials stay disabled.
 app.add_middleware(
     CORSMiddleware,
