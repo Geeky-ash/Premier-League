@@ -163,10 +163,11 @@ flowchart TD
 * **Target Audience**: Opposition analysts evaluating tactical trends, match logs, and conceded vulnerabilities.
 * **Layout Structure**: Header banner with club crest, stadium name, and season record, followed by a 2-tab segmented control ("Match Timeline Logs" vs "Conceded Against Stats").
 * **UI Components**:
-  - Club Header with primary badge and form pills (`W`, `D`, `L`).
-  - Rolling Match Log Carousel detailing opponent, scoreline, shots conceded, and referee cards.
-  - Tactical Conceded Heatmap (Shots conceded inside the box, crosses conceded, fouls drawn).
-* **Data Flow**: Fetches `/api/v1/global/team/{slug}/stats`.
+  - Club header with crest, league position (Pos / P / GD / Pts) and last-five form pills (`W`, `D`, `L`).
+  - Live score banner while the club is playing.
+  - Results this season across every competition, filterable by competition and home/away, with ESPN box-score figures for recent matches.
+  - Upcoming fixtures in the viewer's local time, season summary, box-score averages and the squad (linked to player pages).
+* **Data Flow**: Fetches `/api/v1/teams/{slug}` (`backend/services/team_profile.py`). The club's domestic league is found from its next matches when ESPN's default league is a cup.
 
 ---
 
@@ -355,6 +356,7 @@ flowchart LR
 | `GET` | `/api/v1/global/leagues` | None | `GlobalLeaguesResponse` (Catalog of 10 supported global competitions) |
 | `GET` | `/api/v1/global/fixtures` | `date: str = None` | `GlobalFixturesResponse` (Fixtures across all 10 leagues) |
 | `GET` | `/api/v1/global/league/{slug}/standings` | Path param: `slug` (e.g. `la-liga`, `champions-league`) | Standings table, 2 matchday fixture groups, 11 player stat categories |
+| `GET` | `/api/v1/teams/{slug}` | Path param: `slug` | Team page data for any club or national team: standing, fixtures, results across competitions, box-score averages, squad (ESPN) |
 | `GET` | `/api/v1/global/team/{slug}/stats` | Path param: `slug` | Club profile, rolling match logs, against analytics |
 | `GET` | `/api/v1/global/player/{id}/stats` | Path param: `player_id` | Player radar vector, historical match logs, percentile rankings |
 | `GET` | `/api/v1/global/search` | `q: str` (e.g. `lamine`, `real madrid`) | `GlobalSearchResponse` (Matched players, clubs, competitions) |

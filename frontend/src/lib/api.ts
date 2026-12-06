@@ -993,6 +993,108 @@ export async function fetchGlobalTeamStats(slug: string, venue: string = "all", 
 
 export const fetchGlobalTeamDetail = fetchGlobalTeamStats;
 
+/* ── Team pages (/team/[slug]): real data for any club or national team ── */
+
+export interface TeamMatchOpponent {
+  name: string;
+  slug: string;
+  logo: string;
+}
+
+export interface TeamMatchStats {
+  possession?: number;
+  shots?: number;
+  shots_on_target?: number;
+  shots_conceded?: number;
+  corners?: number;
+  fouls?: number;
+  yellow_cards?: number;
+  red_cards?: number;
+}
+
+export interface TeamMatch {
+  id: string;
+  /** ISO date-time (UTC). */
+  date: string;
+  competition: string;
+  competition_code: string;
+  venue: "H" | "A";
+  neutral: boolean;
+  stadium: string;
+  opponent: TeamMatchOpponent;
+  state: "pre" | "in" | "post" | string;
+  status_detail: string;
+  completed: boolean;
+  goals_for: number | null;
+  goals_against: number | null;
+}
+
+export interface TeamResult extends TeamMatch {
+  result: "W" | "D" | "L";
+  /** ESPN box score for this match, when published (recent matches only). */
+  stats: TeamMatchStats | null;
+}
+
+export interface TeamFixture extends TeamMatch {
+  live: boolean;
+}
+
+export interface TeamProfileResponse {
+  team: {
+    id: string;
+    slug: string;
+    name: string;
+    short_name: string;
+    abbreviation: string;
+    logo: string;
+    color: string;
+    league: { code: string; name: string } | null;
+    standing: {
+      summary: string;
+      rank: number | null;
+      played: number | null;
+      wins: number | null;
+      draws: number | null;
+      losses: number | null;
+      goals_for: number | null;
+      goals_against: number | null;
+      points: number | null;
+    } | null;
+  };
+  competitions: { code: string; name: string }[];
+  summary: {
+    played: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    goals_for: number;
+    goals_against: number;
+    clean_sheets: number;
+    /** Oldest to newest. */
+    form: ("W" | "D" | "L")[];
+  };
+  results: TeamResult[];
+  fixtures: TeamFixture[];
+  match_stats: (TeamMatchStats & { matches: number }) | null;
+  squad: {
+    id: string;
+    name: string;
+    jersey: string;
+    position: string;
+    age: number | null;
+    nationality: string;
+    photo: string;
+  }[];
+  source: string;
+  updated_at: string;
+}
+
+export async function fetchTeamProfile(slug: string): Promise<TeamProfileResponse> {
+  const res = await fetch(`${API_BASE}/teams/${encodeURIComponent(slug)}`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Could not load this team");
+  return res.json();
+}
+
 export async function fetchGlobalPlayerStats(id: string, started_only: boolean = false, history: string = "last_75"): Promise<PlayerProfileStatsResponse> {
   const query = new URLSearchParams({ started_only: started_only ? "true" : "false", history });
   const res = await fetch(`${API_BASE}/global/player/${encodeURIComponent(id)}/stats?${query.toString()}`, { cache: "no-store" });

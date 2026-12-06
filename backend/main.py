@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 import joblib
 import numpy as np
@@ -1897,6 +1898,19 @@ def api_get_global_team_stats(
     """Returns team analytics, timeline match logs, and against stats (Opposition Conceded)."""
     from backend.services.global_football import get_team_analytics
     return get_team_analytics(slug=slug, venue=venue, history=history)
+
+
+@app.get("/api/v1/teams/{slug}")
+def api_get_team_profile(slug: str = PathParam(..., min_length=1, max_length=120, pattern=r"^[a-z0-9-]+$")):
+    """Real team page data for any club or national team: league position, fixtures, results
+    across competitions, box-score averages and squad (ESPN, cached 10 minutes)."""
+    from backend.services.team_profile import TeamDataUnavailable, TeamNotFound, get_team_profile
+    try:
+        return get_team_profile(slug)
+    except TeamNotFound:
+        raise HTTPException(status_code=404, detail="We couldn't find that team.")
+    except TeamDataUnavailable:
+        raise HTTPException(status_code=503, detail="Team data is unavailable right now. Please try again shortly.")
 
 
 @app.get("/api/v1/global/player/{player_id}/stats")

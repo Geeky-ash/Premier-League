@@ -72,7 +72,8 @@ Not every feature runs on real data. `GET /api/v1/health` returns the same table
 | Opposition analytics | **Real** — goals and assists conceded by the scorer's position and the opponent's formation (transfermarkt-datasets), plus shots and corners conceded (football-data.co.uk) |
 | Substitution simulation | **Heuristic** — a fatigue formula that ignores which players are swapped |
 | Worldwide leaderboards (`/leaderboards` league selector) | **Live** — current-season top scorers and assist providers per competition from ESPN's public statistics feed (`backend/services/world_leaderboards.py`, cached 30 minutes); “All leagues” merges the 18 domestic leagues |
-| League / team / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
+| Team pages (`/team/[slug]`) for any club or national team | **Live** — ESPN league position, fixtures (including live scores), results merged across league, domestic and continental cups, box-score averages and squad (`backend/services/team_profile.py`, `GET /api/v1/teams/{slug}`, cached 10 minutes) |
+| League / player profile pages | **Static** — hard-coded snapshot in `backend/services/global_football.py` |
 
 Pages that run on heuristics show a "Demo data" banner in the UI; today that is only the Substitution simulation.
 
@@ -288,7 +289,7 @@ All on free plans: backend on Render (Docker, defined in [`render.yaml`](render.
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **118 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, worldwide favourites, personalised news), worldwide leaderboards (ESPN parsing, ranking, league selection), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **128 passed** locally (plus 5 PostgreSQL tests that run in CI against a real server) covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, proxy-aware rate limiting, the CORS origin regex, identical SQLite/PostgreSQL account storage, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), user profiles (details, photo validation, worldwide favourites, personalised news), worldwide leaderboards (ESPN parsing, ranking, league selection), team pages (domestic-league detection, results merged across competitions, live fixtures), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash
