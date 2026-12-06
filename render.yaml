@@ -1,0 +1,46 @@
+# Render Blueprint for the FastAPI backend. In Render: New -> Blueprint -> pick this repository.
+# The Next.js frontend is deployed separately on Vercel; see DEPLOYMENT.md.
+services:
+  - type: web
+    name: premier-league-api
+    runtime: docker
+    # Starter (512 MB) fits: the backend peaks around 360 MB. A persistent disk needs a paid plan.
+    plan: starter
+    # Closest Render region to India; change to oregon / ohio / virginia / frankfurt if your users are elsewhere.
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    # Redeploy when main changes, including the weekly data refresh commits.
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**
+        - data_ingestion/**
+        - models/**
+        - data/**
+        - requirements.txt
+        - render.yaml
+    # User accounts, favorites and alert rules (SQLite) must survive redeploys.
+    disk:
+      name: app-state
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_DB_PATH
+        value: /var/data/app_state.db
+      - key: AUTH_SECRET_KEY
+        generateValue: true
+      # Render's proxy appends the caller's address to X-Forwarded-For; rate limits key on it.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      # Set after the first Vercel deploy, e.g. https://premier-league.vercel.app
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # Optional, for Vercel preview URLs, e.g. ^https://premier-league(-[a-z0-9-]+)?\.vercel\.app$
+      - key: CORS_ALLOWED_ORIGIN_REGEX
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false

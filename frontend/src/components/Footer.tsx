@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { fetchHealth, HealthStatus } from "@/lib/api";
+import { API_BASE, fetchHealth, HealthStatus } from "@/lib/api";
 
 type FooterModalKind = "terms" | "security" | "status" | null;
 
@@ -78,7 +78,7 @@ export default function Footer() {
               <span className="font-label-xs text-label-xs uppercase text-on-surface font-semibold">
                 Enterprise API
               </span>
-              <a className="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="http://127.0.0.1:8001/docs" target="_blank" rel="noreferrer">
+              <a className="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href={`${API_BASE.replace(/\/api\/v1$/, "")}/docs`} target="_blank" rel="noreferrer">
                 FastAPI Gateway
               </a>
               <Link className="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="/inplay-fouls">

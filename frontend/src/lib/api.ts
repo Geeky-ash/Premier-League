@@ -5,7 +5,8 @@
 import { authHeaders } from "./session";
 
 const rawBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
-const API_BASE = rawBase.endsWith("/api/v1") ? rawBase : `${rawBase.replace(/\/+$/, "")}/api/v1`;
+/** Absolute base URL of the FastAPI v1 API (set NEXT_PUBLIC_API_URL at build time). */
+export const API_BASE = rawBase.endsWith("/api/v1") ? rawBase : `${rawBase.replace(/\/+$/, "")}/api/v1`;
 
 /** Error carrying the HTTP status and the backend's `detail` message when present. */
 export class ApiError extends Error {

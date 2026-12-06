@@ -856,3 +856,44 @@ def test_season_slug_inference_does_not_borrow_major_league_names():
     assert infer("2026-27-russian-premier-league")[0] == "russian-premier-league"
     assert infer("2026-27-german-2-bundesliga")[0] == "german-2-bundesliga"
     assert infer("2026-27-scottish-championship")[0] == "scottish-championship"
+
+
+def test_client_ip_trusts_only_configured_proxy_hops(monkeypatch):
+    from starlette.requests import Request
+    from backend.services.auth import client_ip
+
+    def req(xff=None):
+        headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+        return Request({"type": "http", "headers": headers, "client": ("10.0.0.5", 1234)})
+
+    monkeypatch.delenv("TRUSTED_PROXY_HOPS", raising=False)
+    assert client_ip(req("1.2.3.4")) == "10.0.0.5"  # no proxy configured: header ignored
+
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert client_ip(req("203.0.113.9")) == "203.0.113.9"
+    # A client-supplied entry on the left cannot override what the trusted proxy appended.
+    assert client_ip(req("6.6.6.6, 203.0.113.9")) == "203.0.113.9"
+    assert client_ip(req()) == "10.0.0.5"
+
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    assert client_ip(req("6.6.6.6, 203.0.113.9, 172.16.0.1")) == "203.0.113.9"
+    assert client_ip(req("203.0.113.9")) == "10.0.0.5"  # fewer entries than hops: fall back
+
+
+def test_cors_origin_regex_must_be_anchored_https_and_specific(monkeypatch):
+    import re
+    from backend.main import _cors_origin_regex
+
+    vercel = r"^https://premier-league(-[a-z0-9-]+)?\.vercel\.app$"
+    monkeypatch.setenv("CORS_ALLOWED_ORIGIN_REGEX", vercel)
+    pattern = _cors_origin_regex()
+    assert pattern == vercel
+    assert re.fullmatch(pattern, "https://premier-league-git-feature-geeky-ash.vercel.app")
+    assert not re.fullmatch(pattern, "https://premier-league.vercel.app.evil.example")
+
+    for bad in (r".*", r"^https://.*$", r"https://premier-league\.vercel\.app", r"^http://x\.vercel\.app$", r"^https://(unclosed$"):
+        monkeypatch.setenv("CORS_ALLOWED_ORIGIN_REGEX", bad)
+        assert _cors_origin_regex() is None, bad
+
+    monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX")
+    assert _cors_origin_regex() is None

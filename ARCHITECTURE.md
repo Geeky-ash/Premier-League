@@ -12,7 +12,8 @@ Premier-League/
 ├── backend/                                # FastAPI High-Performance Analytics Microservice
 │   ├── main.py                             # Central API Router & Middleware Pipeline (24 Endpoints)
 │   ├── schemas.py                          # Pydantic v2 Request/Response Data Contracts
-│   ├── requirements.txt                    # Backend Python Dependencies (FastAPI, Scikit-learn, XGBoost, Uvicorn)
+│   ├── requirements.txt                    # Backend runtime dependencies (FastAPI, Scikit-learn, XGBoost, Uvicorn)
+│   ├── requirements-dev.txt                # + pytest, Streamlit, Matplotlib, Seaborn
 │   ├── Dockerfile                          # Production Backend Container Definition
 │   └── services/                           # Domain Services & Analytics Engines
 │       ├── alerts.py                       # Telegram Webhook & Email In-Play Alerts Dispatcher

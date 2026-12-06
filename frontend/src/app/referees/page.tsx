@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { API_BASE } from "@/lib/api";
 import Link from "next/link";
 import {
   ShieldAlert,
@@ -141,7 +142,7 @@ export default function RefereesPage() {
     async function fetchReferees() {
       try {
         setLoading(true);
-        const res = await fetch("/api/v1/referees");
+        const res = await fetch(`${API_BASE}/referees`);
         if (res.ok) {
           const data = await res.json();
           if (data.referees && data.referees.length > 0) {

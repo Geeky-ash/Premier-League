@@ -7,22 +7,31 @@ services:
       - "8001:8001"
     env_file:
       - .env
+    environment:
+      # Accounts and alert rules live in a named volume, so they survive rebuilds.
+      APP_DB_PATH: /app/state/app_state.db
     volumes:
-      - ./data:/app/data
+      - app_state:/app/state
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 120s
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:8001
+        # The browser calls the API at this address, so it must be reachable from users' machines.
+        # Override for a server: PUBLIC_API_URL=https://api.example.com docker compose up --build
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8001}
     ports:
       - "3000:3000"
     depends_on:
       backend:
         condition: service_healthy
+
+volumes:
+  app_state:

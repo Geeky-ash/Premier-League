@@ -136,6 +136,27 @@ def is_admin(x_admin_key: Optional[str]) -> bool:
 
 # --- Rate limiting ---------------------------------------------------------------
 
+def client_ip(request: Request) -> str:
+    """The caller's IP address, as seen through `TRUSTED_PROXY_HOPS` reverse proxies.
+
+    Behind a hosting proxy every request arrives from the proxy's own address, so per-IP rate limits
+    would lump all users together. Each trusted proxy appends the address it received the request
+    from to X-Forwarded-For, so with N trusted proxies the client is the N-th entry from the right.
+    Entries further left are supplied by the client and are never trusted. Default 0 (no proxy).
+    """
+    direct = request.client.host if request.client else "unknown"
+    try:
+        hops = max(0, int(os.getenv("TRUSTED_PROXY_HOPS", "0") or 0))
+    except ValueError:
+        hops = 0
+    if hops == 0:
+        return direct
+    forwarded = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if len(forwarded) < hops:
+        return direct
+    return forwarded[-hops]
+
+
 class RateLimiter:
     """FastAPI dependency allowing `max_calls` per `window_seconds` for each client IP."""
 
@@ -149,7 +170,7 @@ class RateLimiter:
     def __call__(self, request: Request) -> None:
         if os.getenv("RATE_LIMIT_DISABLED", "").lower() in ("1", "true", "yes"):
             return
-        client = request.client.host if request.client else "unknown"
+        client = client_ip(request)
         now = time.monotonic()
         with self._lock:
             hits = self._hits[client]

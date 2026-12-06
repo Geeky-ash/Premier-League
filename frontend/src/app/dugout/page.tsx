@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { API_BASE } from "@/lib/api";
 import Link from "next/link";
 import {
   Camera,
@@ -57,7 +58,7 @@ export default function DugoutPage() {
   const handleQuickSubSimulate = async (subOut: string, subIn: string) => {
     setSubmittingSim(true);
     try {
-      const res = await fetch("/api/v1/simulation/tactical", {
+      const res = await fetch(`${API_BASE}/simulation/tactical`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

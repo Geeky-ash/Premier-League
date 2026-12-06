@@ -2,6 +2,7 @@
 
 import DemoDataNotice from "@/components/DemoDataNotice";
 import React, { useState } from "react";
+import { API_BASE } from "@/lib/api";
 import Link from "next/link";
 import {
   Sliders,
@@ -91,7 +92,7 @@ export default function SimulationPage() {
   const handleRunSimulation = async () => {
     try {
       setSimulating(true);
-      const res = await fetch("/api/v1/simulation/tactical", {
+      const res = await fetch(`${API_BASE}/simulation/tactical`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

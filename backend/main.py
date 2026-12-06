@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -288,10 +289,37 @@ def _cors_origins() -> List[str]:
     return origins or DEFAULT_CORS_ORIGINS
 
 
+_CORS_REGEX_CANARIES = ("https://attacker.invalid", "http://localhost:3000.attacker.invalid")
+
+
+def _cors_origin_regex() -> Optional[str]:
+    r"""Optional CORS_ALLOWED_ORIGIN_REGEX for families of origins such as Vercel preview URLs.
+
+    Must be anchored (^...$), https-only, and must not match an unrelated origin; otherwise ignored.
+    Example: ^https://premier-league(-[a-z0-9-]+)?\.vercel\.app$
+    """
+    raw = os.getenv("CORS_ALLOWED_ORIGIN_REGEX", "").strip()
+    if not raw:
+        return None
+    try:
+        compiled = re.compile(raw)
+    except re.error as exc:
+        logger.warning("Ignoring invalid CORS_ALLOWED_ORIGIN_REGEX: %s", exc)
+        return None
+    if not (raw.startswith("^https://") and raw.endswith("$")):
+        logger.warning("Ignoring CORS_ALLOWED_ORIGIN_REGEX: it must start with ^https:// and end with $.")
+        return None
+    if any(compiled.fullmatch(c) for c in _CORS_REGEX_CANARIES):
+        logger.warning("Ignoring CORS_ALLOWED_ORIGIN_REGEX: it matches unrelated origins.")
+        return None
+    return raw
+
+
 # Auth uses bearer tokens in the Authorization header, not cookies, so credentials stay disabled.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins(),
+    allow_origin_regex=_cors_origin_regex(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Admin-Key"],

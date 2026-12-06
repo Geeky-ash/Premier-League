@@ -27,3 +27,23 @@ htmlcov/
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Local state and secrets: never bake user accounts, alert rules or keys into an image
+data/app_state.db
+data/app_state.db-*
+.env
+.env.*
+!.env.example
+
+# Not needed inside the images
+.claude
+.github
+tests
+notebooks
+screenshots
+frontend/screenshots
+design-extract-output
+stitch-export
+frontend_streamlit
+*.md
+!frontend/**/*.md
