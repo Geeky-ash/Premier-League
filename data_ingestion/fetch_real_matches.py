@@ -9,6 +9,7 @@ strictness) with zero future leakage.
 import io
 import logging
 import urllib.request
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,7 +22,20 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_REAL_PATH = PROJECT_ROOT / "data" / "raw" / "real_pl_matches.csv"
 PROCESSED_REAL_PATH = PROJECT_ROOT / "data" / "processed" / "cleaned_matches_real.csv"
 
-SEASONS = ["1920", "2021", "2122", "2223", "2324", "2425", "2526", "2627"]
+FIRST_SEASON_START_YEAR = 2019  # 2019/20, matching the real player data
+
+
+def season_codes(today: Optional[date] = None) -> List[str]:
+    """football-data.co.uk season codes ("1920", "2021", ...) up to the season in progress.
+
+    A new season's file appears in July, so from July onwards the current year starts a season.
+    """
+    today = today or date.today()
+    last_start = today.year if today.month >= 7 else today.year - 1
+    return [f"{y % 100:02d}{(y + 1) % 100:02d}" for y in range(FIRST_SEASON_START_YEAR, last_start + 1)]
+
+
+SEASONS = season_codes()
 
 REAL_TEAM_ALIASES: Dict[str, str] = {
     "man city": "manchester city",
@@ -93,41 +107,63 @@ def canonical_real_team(name: str) -> str:
     return REAL_TEAM_ALIASES.get(cleaned, cleaned)
 
 
+def _clean_raw_season(df_yr: pd.DataFrame, season: str) -> pd.DataFrame:
+    df_yr = df_yr.copy()
+    df_yr["Season"] = season
+    df_yr = df_yr.dropna(subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR", "HS", "AS", "HST", "AST"])
+    df_yr["Date_dt"] = pd.to_datetime(df_yr["Date"], dayfirst=True, errors="coerce")
+    return df_yr.dropna(subset=["Date_dt"])
+
+
+def _load_cached_raw() -> Optional[pd.DataFrame]:
+    if not RAW_REAL_PATH.exists():
+        return None
+    df = pd.read_csv(RAW_REAL_PATH)
+    df["Season"] = df["Season"].astype(str).str.zfill(4)
+    df["Date_dt"] = pd.to_datetime(df["Date_dt"], errors="coerce")
+    return df.dropna(subset=["Date_dt"]).sort_values(["Date_dt", "Season"]).reset_index(drop=True)
+
+
 def fetch_or_load_real_pl_matches(force_refresh: bool = False) -> pd.DataFrame:
     """Downloads real multi-season Premier League fixtures or falls back cleanly to local CSV cache."""
     RAW_REAL_PATH.parent.mkdir(parents=True, exist_ok=True)
     if RAW_REAL_PATH.exists() and not force_refresh:
-        df = pd.read_csv(RAW_REAL_PATH)
-        df["Season"] = df["Season"].astype(str)
-        df["Date_dt"] = pd.to_datetime(df["Date_dt"], errors="coerce")
-        return df.dropna(subset=["Date_dt"]).sort_values(["Date_dt", "Season"]).reset_index(drop=True)
+        return _load_cached_raw()
+
+    cached = _load_cached_raw()
+    cached_by_season = {str(k): g for k, g in cached.groupby("Season")} if cached is not None else {}
 
     dfs: List[pd.DataFrame] = []
-    for yr in SEASONS:
+    downloaded = 0
+    for yr in season_codes():
         url = f"https://www.football-data.co.uk/mmz4281/{yr}/E0.csv"
+        fresh: Optional[pd.DataFrame] = None
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "PlayerStatsAnalytics/2.6"})
-            with urllib.request.urlopen(req, timeout=8) as r:
+            with urllib.request.urlopen(req, timeout=15) as r:
                 txt = r.read().decode("utf-8", errors="ignore")
-                df_yr = pd.read_csv(io.StringIO(txt)).copy()
-                df_yr["Season"] = yr
-                dfs.append(df_yr)
+            fresh = _clean_raw_season(pd.read_csv(io.StringIO(txt)), yr)
         except Exception as exc:
             logger.warning("Could not fetch real PL season %s: %s", yr, exc)
 
-    if dfs:
+        old = cached_by_season.get(yr)
+        if fresh is not None and (old is None or len(fresh) >= len(old)):
+            dfs.append(fresh)
+            downloaded += 1
+        elif old is not None:
+            # Never let a failed or truncated download shrink a season we already have.
+            if fresh is not None:
+                logger.warning("Season %s download has %d rows < cached %d; keeping cache", yr, len(fresh), len(old))
+            dfs.append(old)
+
+    if downloaded:
         raw = pd.concat(dfs, ignore_index=True)
-        raw = raw.dropna(subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG", "FTR", "HS", "AS", "HST", "AST"]).copy()
-        raw["Date_dt"] = pd.to_datetime(raw["Date"], dayfirst=True, errors="coerce")
-        raw = raw.dropna(subset=["Date_dt"]).sort_values(["Date_dt", "Season"]).reset_index(drop=True)
+        raw = raw.sort_values(["Date_dt", "Season"]).reset_index(drop=True)
         raw.to_csv(RAW_REAL_PATH, index=False)
         return raw
 
-    if RAW_REAL_PATH.exists():
-        df = pd.read_csv(RAW_REAL_PATH)
-        df["Season"] = df["Season"].astype(str)
-        df["Date_dt"] = pd.to_datetime(df["Date_dt"], errors="coerce")
-        return df.dropna(subset=["Date_dt"]).sort_values(["Date_dt", "Season"]).reset_index(drop=True)
+    if cached is not None:
+        return cached
 
     raise RuntimeError("Real Premier League dataset unavailable online and no cached real_pl_matches.csv found.")
 

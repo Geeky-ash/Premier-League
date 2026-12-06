@@ -82,7 +82,7 @@ Pages that run on heuristics show a "Demo data" banner in the UI; today that is 
 | Source | [dcaribou/transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets): `games`, `appearances`, `game_events`, `players`, `player_valuations` tables, filtered to the Premier League (`GB1`) from 2019/20 |
 | Licence | **CC0-1.0** (public domain dedication), so the data can be cached and redistributed in this repo. Market values are Transfermarkt's crowd estimates, not transfer fees |
 | Cached copy | `data/raw/real_pl_{games,appearances,players,valuations}.csv`; the app and tests run offline from these files |
-| Refresh cadence | Upstream published weekly, but its updates are paused (data ends with 2025/26; 2026/27 is not covered yet). Refresh by hand: `python -m data_ingestion.fetch_real_players` (force download), then `python -m data_ingestion.clean_pipeline` and `python -m models.pipeline_runner` |
+| Refresh cadence | Refreshed automatically twice a week (see [Weekly data refresh](#weekly-data-refresh)). Upstream updates are currently paused, so the player data still ends with 2025/26; the refresh picks up 2026/27 as soon as it is published |
 | Offline behaviour | Cache first; if a download fails the cached CSVs are used; with no cache and no network it raises an error. It never generates players |
 
 The source has no shots, passes, dribbles, tackles, aerial duels, fouls or xG per player, so features built on those (xG/shot props, prop histories, team prop totals, pass-completion and defensive-action stats, position-level shots/fouls conceded) were **removed** rather than kept synthetic. "Started" is derived from substitution events.
@@ -99,6 +99,18 @@ These are lower than the earlier synthetic numbers (R² ≥ 0.60, silhouette > 0
 
 ### Match predictor: honest evaluation
 The real-data model (logistic regression + XGBoost ensemble) is evaluated with a chronological split: train on 2019/20–2023/24, choose hyperparameters and ensemble weights on 2024/25, then score the untouched 2025/26–2026/27 matches once. On that test set it is **less accurate than bookmaker closing odds** (latest run: 46.9% vs 49.4% accuracy; log-loss 1.033 vs 1.013 on 486 matches). The UI says so next to every pre-match lean, and nothing in this project is betting advice. 18+ — if gambling is affecting you, visit [BeGambleAware.org](https://www.begambleaware.org/).
+
+### Weekly data refresh
+`.github/workflows/update_data.yml` runs `python -m models.weekly_refresh` every Monday and Thursday at 06:00 UTC (and on demand from the Actions tab, with optional *dry run* and *force retrain*). It:
+
+1. downloads the latest results (football-data.co.uk) and player tables (transfermarkt-datasets); a source that is unreachable falls back to its cached copy, and a season that fails or comes back truncated keeps its cached rows;
+2. rejects the run if any source loses rows, seasons or its latest date;
+3. stops with nothing to commit if no source changed;
+4. rebuilds `data/processed/` and retrains the match, transfer-value and scouting models;
+5. rejects the run if a model fails its gate (match: log-loss ≤ 1.08, accuracy ≥ 42%; transfer and scouting: the gates above) or scores clearly worse than the model it replaces;
+6. runs the full test suite, then commits the data, models and `data/processed/refresh_report.json`.
+
+A rejected run restores every file and fails the workflow, so GitHub emails the repository owner; the job page shows a before/after table. Run it locally with `python -m models.weekly_refresh --dry-run` to see what would change without touching any file.
 
 ---
 
@@ -261,7 +273,7 @@ docker compose up --build
 ```bash
 pytest tests/ -v
 ```
-- **Results**: **63 / 63 passed** covering live/historical scoreboards, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
+- **Results**: **81 / 81 passed** covering live/historical scoreboards (grouped by the viewer's local day), the weekly data refresh checks and gates, password auth and per-user ownership (`/api/v1/auth/*`, `/api/v1/favorites/*`, `/api/v1/alerts/*`), rate limiting, CORS, real-data H2H, the match-model holdout protocol, live club form, referee strictness, tactical simulation, data pipelines, and ML inference benchmarks.
 
 ### 2. Playwright Interactive & Multi-Route Verification
 ```bash

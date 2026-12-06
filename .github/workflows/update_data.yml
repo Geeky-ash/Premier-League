@@ -1,55 +1,79 @@
-name: "Automated Matchweek Data Refresh"
+name: "Weekly Data & Model Refresh"
+
+# Downloads the latest real Premier League results (football-data.co.uk) and player tables
+# (transfermarkt-datasets), rebuilds the processed datasets, retrains the match, transfer-value
+# and scouting models, and commits the result only when every data check and model gate passes.
+# See models/weekly_refresh.py for the checks.
 
 "on":
   schedule:
-    # Runs every Monday at 04:00 UTC (after weekend fixtures conclude)
-    - cron: "0 4 * * 1"
+    # Monday and Thursday 06:00 UTC: after weekend and midweek rounds are published.
+    - cron: "0 6 * * 1,4"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run every step but commit nothing"
+        type: boolean
+        default: false
+      force_retrain:
+        description: "Retrain the models even if no new data arrived"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: weekly-data-refresh
+  cancel-in-progress: false
+
 jobs:
-  refresh-data:
-    name: "Ingest, Clean, and Validate Premier League Data"
+  refresh:
+    name: "Refresh real data and retrain models"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: "Step 1: Checkout repository code"
+      - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: "Step 2: Set up Python 3.11 environment"
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
 
-      - name: "Step 3: Cache pip packages and install dependencies"
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: "Step 4: Run Data Ingestion Script"
+      - name: Download data, retrain and gate models
+        id: refresh
         env:
-          FOOTBALL_DATA_API_KEY: "${{ secrets.PL_API_KEY }}"
-        run: |
-          python data_ingestion/fetch_api_data.py
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          FORCE_RETRAIN: ${{ inputs.force_retrain && '--force-retrain' || '' }}
+        run: python -m models.weekly_refresh $DRY_RUN $FORCE_RETRAIN --summary-file "$GITHUB_STEP_SUMMARY"
 
-      - name: "Step 5: Run Data Cleaning Pipeline"
-        run: |
-          python data_ingestion/clean_pipeline.py
+      - name: Run the full test suite against the refreshed data
+        run: python -m pytest tests/ -q
 
-      - name: "Step 6: Execute Data Ingestion Test Suite"
-        run: |
-          python -m pytest tests/test_data_ingestion.py -v
-
-      - name: "Step 7: Commit updated datasets back to main branch"
+      - name: Commit refreshed data and models
+        if: ${{ !inputs.dry_run }}
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: "chore(data): automated weekly Premier League matchday refresh [skip ci]"
-          file_pattern: "data/processed/cleaned_players.csv data/processed/cleaned_matches.csv data/raw/*.json"
+          commit_message: "chore(data): weekly refresh of real Premier League data and models [skip ci]"
+          file_pattern: >-
+            data/raw/real_pl_*.csv
+            data/processed/cleaned_matches_real.csv
+            data/processed/player_seasons.csv
+            data/processed/cleaned_players.csv
+            data/processed/player_match_logs.json
+            data/processed/opposition_conceded.json
+            data/processed/refresh_report.json
+            models/saved/match_predictor_real.joblib
+            models/saved/transfer_predictor.joblib
+            models/saved/scouting_kmeans.joblib
           commit_user_name: "github-actions[bot]"
           commit_user_email: "github-actions[bot]@users.noreply.github.com"
           commit_author: "github-actions[bot] <github-actions[bot]@users.noreply.github.com>"
