@@ -199,6 +199,24 @@ def test_opposition_against_stats(client: TestClient):
     # Goals conceded to all roles cannot exceed the goals the club actually conceded.
     role_goals = sum(v["goals_conceded_total"] for v in club_data["positions"].values())
     assert role_goals <= round(club_data["goals_conceded_per_game"] * club_data["matches"])
+    # The rest are own goals, goalkeepers and unknown positions, so the parts add up to the total.
+    assert role_goals + club_data["other_goals_conceded"] == club_data["goals_conceded_total"]
+    assert club_data["overall"]["goals_conceded"] == club_data["goals_conceded_total"]
+    assert club_data["home"]["matches"] + club_data["away"]["matches"] == club_data["matches"]
+    assert club_data["home"]["clean_sheets"] + club_data["away"]["clean_sheets"] == club_data["overall"]["clean_sheets"]
+    matches = club_data["matches_list"]
+    assert len(matches) == 38 and sum(m["goals_against"] for m in matches) == club_data["goals_conceded_total"]
+    assert matches == sorted(matches, key=lambda m: m["date"])
+    # League context: ranks 1-20 per role, and every club's rank is unique.
+    all_clubs = data.values()
+    for role in ("ST", "CB"):
+        assert sorted(c["positions"][role]["league_rank"] for c in all_clubs) == list(range(1, 21))
+        assert all(c["positions"][role]["league_average_per_game"] == club_data["positions"][role]["league_average_per_game"] for c in all_clubs)
+    assert sorted(c["goals_conceded_rank"] for c in all_clubs) == list(range(1, 21))
+    # Top scorers against: real opposing players with goals or assists, photo attached when known.
+    top = club_data["top_scorers_against"]
+    assert top and all(p["club"] != "Arsenal" and p["goals"] + p["assists"] > 0 for p in top)
+    assert "photo" in top[0]
 
 
 def test_h2h_snapshot(client: TestClient):

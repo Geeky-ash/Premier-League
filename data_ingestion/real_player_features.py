@@ -178,6 +178,11 @@ def build_opposition_profiles(
     - by formation: goals conceded per game against opponents lining up in each formation
     - team totals: shots, shots on target and corners conceded per game (football-data.co.uk)
     - defensive rating: 0-10, linear in goals conceded per game across the league (10 = fewest)
+    - league context: the league average and each club's rank (1 = conceded least) per role
+    - home/away splits, clean sheets, the season's match-by-match goals conceded, and the
+      opposing players who scored or assisted most against the club
+    - goals not credited to an outfield role (own goals, goalkeepers, players without a
+      recorded position) are reported separately, so the role totals add up to goals conceded
     """
     games = tables["games"]
     games = games[games["season"] == season].copy()
@@ -188,15 +193,30 @@ def build_opposition_profiles(
     apps = apps.assign(role=apps["player_id"].map(roles))
     games_played: Dict[str, int] = {}
     conceded: Dict[str, float] = {}
-    for _, g in games.iterrows():
+    match_rows: Dict[str, List[Dict[str, Any]]] = {}
+    for _, g in games.sort_values("date").iterrows():
         for side, other in (("home", "away"), ("away", "home")):
             club = club_display_name(g[f"{side}_club_name"])
+            ga, gf = int(g[f"{other}_club_goals"]), int(g[f"{side}_club_goals"])
             games_played[club] = games_played.get(club, 0) + 1
-            conceded[club] = conceded.get(club, 0.0) + float(g[f"{other}_club_goals"])
+            conceded[club] = conceded.get(club, 0.0) + ga
+            match_rows.setdefault(club, []).append({
+                "date": str(g["date"])[:10],
+                "opponent": club_display_name(g[f"{other}_club_name"]),
+                "venue": "H" if side == "home" else "A",
+                "goals_for": gf,
+                "goals_against": ga,
+                "opponent_formation": None if pd.isna(g[f"{other}_club_formation"]) else str(g[f"{other}_club_formation"]),
+            })
 
     # Goals/assists by opposing players, attributed to the club that conceded (the opponent column).
     apps = apps.assign(conceding_club=apps["opponent"].map(club_display_name))
     by_role = apps.groupby(["conceding_club", "role"])[["goals", "assists"]].sum()
+    names = tables["players"].set_index("player_id")["name"]
+    against = (
+        apps.groupby(["conceding_club", "player_id", "club"])[["goals", "assists"]].sum().reset_index()
+    )
+    against = against[(against["goals"] + against["assists"]) > 0]
 
     # Goals conceded by formation the opponent used.
     form_rows = []
@@ -232,6 +252,17 @@ def build_opposition_profiles(
     ga_per_game = {c: conceded[c] / games_played[c] for c in games_played}
     lo, hi = min(ga_per_game.values()), max(ga_per_game.values())
 
+    # League context per role: goals + assists conceded per game, average and rank (1 = fewest).
+    def role_rate(club: str, role: str) -> float:
+        if (club, role) not in by_role.index:
+            return 0.0
+        row = by_role.loc[(club, role)]
+        return float(row["goals"] + row["assists"]) / games_played[club]
+
+    role_rates = {role: {c: role_rate(c, role) for c in games_played} for role in OPPOSITION_ROLES}
+    role_avg = {role: round(float(np.mean(list(r.values()))), 2) for role, r in role_rates.items()}
+    ga_rank_order = sorted(games_played, key=lambda c: (ga_per_game[c], c))
+
     profiles: Dict[str, Any] = {}
     for club in sorted(games_played):
         n = games_played[club]
@@ -239,12 +270,42 @@ def build_opposition_profiles(
         for role in OPPOSITION_ROLES:
             g_c = float(by_role.loc[(club, role), "goals"]) if (club, role) in by_role.index else 0.0
             a_c = float(by_role.loc[(club, role), "assists"]) if (club, role) in by_role.index else 0.0
+            ranked = sorted(games_played, key=lambda c: (role_rates[role][c], c))
             positions[role] = {
                 "goals_conceded_per_game": round(g_c / n, 2),
                 "assists_conceded_per_game": round(a_c / n, 2),
                 "goals_conceded_total": int(g_c),
                 "assists_conceded_total": int(a_c),
+                "league_average_per_game": role_avg[role],
+                "league_rank": ranked.index(club) + 1,
             }
+        credited = sum(v["goals_conceded_total"] for v in positions.values())
+
+        rows = match_rows[club]
+        def split(venue: Optional[str]) -> Dict[str, Any]:
+            sel = [r for r in rows if venue is None or r["venue"] == venue]
+            ga = sum(r["goals_against"] for r in sel)
+            return {
+                "matches": len(sel),
+                "goals_conceded": ga,
+                "goals_conceded_per_game": round(ga / len(sel), 2) if sel else 0.0,
+                "clean_sheets": sum(1 for r in sel if r["goals_against"] == 0),
+                "conceded_2_plus": sum(1 for r in sel if r["goals_against"] >= 2),
+            }
+
+        top_against = against[against["conceding_club"] == club].copy()
+        top_against["involvements"] = top_against["goals"] + top_against["assists"]
+        top_against = top_against.sort_values(["goals", "involvements", "player_id"], ascending=[False, False, True]).head(6)
+        nemeses = [
+            {
+                "player_id": int(r.player_id),
+                "name": str(names.get(r.player_id, "")),
+                "club": club_display_name(str(r.club)),
+                "goals": int(r.goals),
+                "assists": int(r.assists),
+            }
+            for r in top_against.itertuples()
+        ]
         formations = {}
         if club in form_stats.index.get_level_values(0):
             for fmt, row in form_stats.loc[club].iterrows():
@@ -262,7 +323,16 @@ def build_opposition_profiles(
             "season": season_label(season),
             "matches": n,
             "goals_conceded_per_game": round(ga_per_game[club], 2),
+            "goals_conceded_total": int(conceded[club]),
+            "goals_conceded_rank": ga_rank_order.index(club) + 1,
+            "league_goals_conceded_per_game": round(float(np.mean(list(ga_per_game.values()))), 2),
+            "other_goals_conceded": int(conceded[club]) - credited,
             **totals,
+            "overall": split(None),
+            "home": split("H"),
+            "away": split("A"),
+            "matches_list": rows,
+            "top_scorers_against": nemeses,
             "positions": positions,
             "formations": formations,
             "overall_defensive_rating": round(rating, 1),

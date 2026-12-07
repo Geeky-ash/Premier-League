@@ -225,14 +225,17 @@ flowchart TD
 
 ---
 
-### 10. `/opposition` — Opposition Conceded Heatmaps & Positional Profiles
-* **Target Audience**: Managers preparing match tactics and targeting opponent defensive weaknesses.
-* **Layout Structure**: Pitch visualization grid displaying tactical zones and conceded metric tables.
+### 10. `/opposition` — Opposition Analysis (how a club concedes)
+* **Target Audience**: Coaches and analysts preparing for an opponent, fantasy managers choosing attackers, bettors and fans.
+* **Layout Structure**: Club selector (shareable as `?club=`), a collapsible "What this page is for", this season's live numbers, then the latest completed season in depth.
 * **UI Components**:
-  - Club Selector Dropdown.
-  - Football Pitch Graphical Grid highlighting conceded zones (Left Flank, Central Channel, Right Flank, Box Interior).
-  - Conceded Shots & Fouls breakdown grouped by positional archetype.
-* **Data Flow**: Fetches `/api/v1/opposition-against`.
+  - **This season so far** (ESPN via `/api/v1/teams/{slug}`): league position, league goals conceded per game, clean sheets, shots conceded, last six results, and the next league match with an "Analyse <opponent>" shortcut.
+  - **Full season** (transfermarkt-datasets + football-data.co.uk): goals conceded with league rank and average, clean sheets, shots/corners conceded, defensive rating, home vs away split, and a plain-language summary of weak spots and strengths.
+  - Pitch of attacking roles coloured against the league average for each role (red: 25%+ more goals + assists conceded than average; green: 25%+ fewer), with a detail panel (club vs league average, rank of 20) and a ranked list. Goals not credited to a role (own goals, goalkeepers, unknown positions) are shown separately so the totals reconcile.
+  - Goals conceded by the opponent's formation, with small samples (under 3 matches) greyed out.
+  - "Who hurt them most": the opposing players with the most goals against the club, with photos.
+  - Match-by-match goals conceded chart (home/away, clean sheets).
+* **Data Flow**: Fetches `/api/v1/opposition-against?club=` (built by `build_opposition_profiles` in `data_ingestion/real_player_features.py`) and `/api/v1/teams/{slug}`.
 
 ---
 

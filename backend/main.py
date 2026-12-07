@@ -1354,7 +1354,13 @@ async def get_opposition_against_stats(club: Optional[str] = Query(None, descrip
         match_club = next((v for k, v in opp_data.items() if canonical_real_team(k) == wanted), None)
         if not match_club:
             raise HTTPException(status_code=404, detail=f"Club '{club}' not found in the latest Premier League season.")
-        return match_club
+        photos = ml_artifacts.get("player_photos") or {}
+        return {
+            **match_club,
+            "top_scorers_against": [
+                {**p, "photo": photos.get(int(p["player_id"]))} for p in match_club.get("top_scorers_against", [])
+            ],
+        }
 
     return opp_data
 

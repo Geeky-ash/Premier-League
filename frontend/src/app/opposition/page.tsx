@@ -1,366 +1,766 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { Compass, Layers, Info, Target, Home, Plane, ShieldCheck, Swords, CalendarDays, Radio, ChevronDown } from "lucide-react";
 import {
-  Compass,
-  Shield,
-  Layers,
-  Info,
-  Target,
-} from "lucide-react";
-import { fetchOppositionAgainst, fetchClubs, OppositionConcededTeam } from "@/lib/api";
+  fetchClubs,
+  fetchOppositionClub,
+  fetchTeamProfile,
+  OppositionConcededTeam,
+  PositionalConcededStat,
+  TeamProfileResponse,
+} from "@/lib/api";
 import { getClubCrest } from "@/lib/logos";
+import { Crest, ErrorState, LoadingState, RESULT_STYLE, kickoff, shortDate, useLiveData } from "@/components/LiveDataBits";
+import PlayerPhoto from "@/components/PlayerPhoto";
 
-const POSITIONS = ["ST", "LW", "RW", "CAM", "CM", "LB", "RB", "CB"];
+const POSITIONS = ["ST", "LW", "RW", "CAM", "CM", "LB", "RB", "CB"] as const;
+const DEFAULT_CLUB = "Arsenal";
+const SMALL_SAMPLE = 3;
 
-/** Goals + assists conceded per game to players in this role (real 2025/26 data). */
-const involvement = (s?: { goals_conceded_per_game: number; assists_conceded_per_game: number }) =>
+const ROLE_LABELS: Record<string, string> = {
+  ST: "Striker",
+  LW: "Left winger",
+  RW: "Right winger",
+  CAM: "Attacking midfielder",
+  CM: "Central midfielder",
+  LB: "Left-back",
+  RB: "Right-back",
+  CB: "Centre-back",
+};
+
+// Where each attacking role sits on the pitch (the club being analysed defends the bottom goal).
+const PITCH: Record<string, { top: string; left: string }> = {
+  ST: { top: "82%", left: "50%" },
+  LW: { top: "66%", left: "17%" },
+  RW: { top: "66%", left: "83%" },
+  CAM: { top: "62%", left: "50%" },
+  CM: { top: "38%", left: "50%" },
+  LB: { top: "28%", left: "20%" },
+  RB: { top: "28%", left: "80%" },
+  CB: { top: "14%", left: "50%" },
+};
+
+/** Goals + assists conceded per game to players in this role. */
+const involvement = (s?: PositionalConcededStat) =>
   s ? Number((s.goals_conceded_per_game + s.assists_conceded_per_game).toFixed(2)) : 0;
 
-export default function OppositionAgainstPage() {
+type Exposure = "weak" | "average" | "strong";
+
+/** Compared with the league average for the role: 25% above is a weak spot, 25% below a strength. */
+function exposure(s?: PositionalConcededStat): Exposure {
+  const avg = s?.league_average_per_game;
+  if (!s || !avg) return "average";
+  const ratio = involvement(s) / avg;
+  return ratio >= 1.25 ? "weak" : ratio <= 0.75 ? "strong" : "average";
+}
+
+const EXPOSURE_STYLE: Record<Exposure, string> = {
+  weak: "bg-cohere-coral text-white",
+  average: "bg-white text-cohere-primary",
+  strong: "bg-cohere-pale-green text-cohere-deep-green",
+};
+
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+
+function espnSlug(club: string): string {
+  return club.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/** Finds our club name for an ESPN team ("AFC Bournemouth" → "Bournemouth", "Brighton & Hove Albion" → "Brighton"). */
+function matchClub(clubs: string[], espnName: string, espnTeamSlug: string): string | undefined {
+  const key = (x: string) => espnSlug(x).replace(/(^|-)(afc|fc)(-|$)/g, "$1").replace(/^-|-$/g, "");
+  const target = key(espnTeamSlug || espnName);
+  return (
+    clubs.find((c) => key(c) === target) ||
+    clubs.find((c) => target.startsWith(key(c) + "-") || key(c).startsWith(target + "-"))
+  );
+}
+
+function readClubFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("club");
+}
+
+export default function OppositionAnalysisPage() {
   const [clubs, setClubs] = useState<string[]>([]);
-  const [selectedClub, setSelectedClub] = useState<string>("Arsenal");
-  const [teamData, setTeamData] = useState<OppositionConcededTeam | null>(null);
-  const [selectedFormation, setSelectedFormation] = useState<string>("");
+  const [club, setClub] = useState<string>("");
   const [highlightedPos, setHighlightedPos] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    setClub(readClubFromUrl() || DEFAULT_CLUB);
     fetchClubs()
-      .then((data) => {
-        setClubs(data);
-      })
-      .catch(() => {});
+      .then(setClubs)
+      .catch(() => setClubs([]));
   }, []);
 
-  useEffect(() => {
-    if (!selectedClub) return;
-    setLoading(true);
-    fetchOppositionAgainst(selectedClub)
-      .then((res) => {
-        const team = res as OppositionConcededTeam;
-        setTeamData(team);
-        const mostFaced = Object.entries(team.formations || {}).sort((a, b) => b[1].matches - a[1].matches)[0];
-        setSelectedFormation(mostFaced ? mostFaced[0] : "");
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [selectedClub]);
+  const chooseClub = useCallback((next: string) => {
+    setClub(next);
+    setHighlightedPos(null);
+    const url = new URL(window.location.href);
+    url.searchParams.set("club", next);
+    window.history.replaceState(null, "", url.toString());
+  }, []);
 
-  // Positional coordinates on a tactical football pitch layout
-  const pitchCoords: Record<string, { top: string; left: string; label: string }> = {
-    ST: { top: "18%", left: "50%", label: "Striker (ST)" },
-    LW: { top: "25%", left: "18%", label: "Left Winger (LW)" },
-    RW: { top: "25%", left: "82%", label: "Right Winger (RW)" },
-    CAM: { top: "38%", left: "50%", label: "Attacking Mid (CAM)" },
-    CM: { top: "54%", left: "50%", label: "Central Mid (CM)" },
-    LB: { top: "72%", left: "20%", label: "Left Back (LB)" },
-    CB: { top: "76%", left: "50%", label: "Centre Back (CB)" },
-    RB: { top: "72%", left: "80%", label: "Right Back (RB)" },
-  };
-
-  const currentPosStat = highlightedPos && teamData ? teamData.positions[highlightedPos] : null;
-  const formationsFaced = Object.entries(teamData?.formations || {})
-    .sort((a, b) => b[1].matches - a[1].matches)
-    .slice(0, 4);
-  const formationStat = teamData?.formations[selectedFormation];
-  const mostExposed = [...POSITIONS].sort(
-    (a, b) => involvement(teamData?.positions[b]) - involvement(teamData?.positions[a])
-  )[0];
+  const { data: team, error, loading, retry } = useLiveData<OppositionConcededTeam>(club, fetchOppositionClub);
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">
-            <Compass size={14} /> Opposition Analysis // Premier League {teamData?.season ?? "2025/26"}
+            <Compass size={14} /> Opposition analysis
           </div>
-          <h2 className="text-3xl font-display font-medium text-cohere-primary tracking-tight mt-1 flex items-center gap-2">
-            Opposition & Against Conceded Analytics
-          </h2>
+          <h1 className="text-3xl font-display font-medium text-cohere-primary tracking-tight mt-1">
+            How {club || "a club"} concede
+          </h1>
           <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
-            Real goals and assists each club conceded, by the scoring player&apos;s position and the formation the
-            opponent used, plus shots and corners conceded. Sources: transfermarkt-datasets (CC0), football-data.co.uk.
+            Scout an opponent&apos;s defence before you face them: who scores against them, which shapes hurt them, and
+            how they defend at home and away. Every number is from recorded matches.
           </p>
         </div>
 
-        {/* Club Selector */}
         <div className="flex items-center gap-3 bg-white p-2.5 rounded-lg border border-cohere-hairline shrink-0 shadow-sm">
           <div className="w-10 h-10 rounded-sm bg-cohere-soft-stone border border-cohere-hairline p-1 flex items-center justify-center">
-            <Image
-              src={getClubCrest(selectedClub)}
-              alt={selectedClub}
-              width={30}
-              height={30}
-              unoptimized
-            />
+            {club && <Image src={getClubCrest(club)} alt="" width={30} height={30} unoptimized />}
           </div>
           <div>
-            <label className="text-[10px] font-mono font-bold text-cohere-muted uppercase block">
-              Analyze Opponent
+            <label htmlFor="club-select" className="text-[10px] font-mono font-bold text-cohere-muted uppercase block">
+              Analyse club
             </label>
-            <select
-              value={selectedClub}
-              onChange={(e) => setSelectedClub(e.target.value)}
-              className="bg-transparent text-sm font-bold text-cohere-primary cursor-pointer focus:outline-none"
-            >
-              {clubs.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      {/* Defensive KPI Banner */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Defensive Rating</div>
-          <div className="text-2xl font-bold font-mono text-cohere-coral mt-1">
-            {teamData ? `${teamData.overall_defensive_rating} / 10.0` : "—"}
-          </div>
-          <div className="text-xs text-cohere-slate mt-1">
-            {teamData
-              ? `${teamData.goals_conceded_per_game} goals conceded per game over ${teamData.matches} matches (10 = league's fewest)`
-              : "Goals conceded per game, scaled across the league"}
-          </div>
-        </div>
-        <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Shots Conceded</div>
-          <div className="text-2xl font-bold font-mono text-cohere-action-blue mt-1">
-            {teamData?.shots_conceded_per_game !== undefined ? `${teamData.shots_conceded_per_game} / game` : "—"}
-          </div>
-          <div className="text-xs text-cohere-slate mt-1">
-            {teamData?.shots_on_target_conceded_per_game !== undefined
-              ? `${teamData.shots_on_target_conceded_per_game} on target, ${teamData.corners_conceded_per_game} corners per game`
-              : "Not available for this club"}
-          </div>
-        </div>
-        <div className="cohere-card-white">
-          <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">Most Exposed Position</div>
-          <div className="text-2xl font-bold text-cohere-primary mt-1">
-            {teamData ? pitchCoords[mostExposed]?.label : "—"}
-          </div>
-          <div className="text-xs text-cohere-slate mt-1">
-            {teamData
-              ? `${involvement(teamData.positions[mostExposed])} goals + assists conceded per game to this role`
-              : "Most goals + assists conceded per game"}
-          </div>
-        </div>
-      </div>
-
-      {/* Tactical Pitch & Heatmap Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Pitch Diagram (7 cols) */}
-        <div className="lg:col-span-7 product-card p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
-              <Layers size={14} className="text-cohere-coral" />
-              <span>Goals + Assists Conceded by Position</span>
+            <div className="relative">
+              <select
+                id="club-select"
+                value={club}
+                onChange={(e) => chooseClub(e.target.value)}
+                className="appearance-none bg-transparent text-sm font-bold text-cohere-primary cursor-pointer focus:outline-none pr-5"
+              >
+                {(clubs.length ? clubs : club ? [club] : []).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} className="absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none text-cohere-slate" />
             </div>
-            {/* Formation Pills: opponents' most-used formations */}
-            <div className="flex gap-1.5 bg-white p-1 rounded-pill border border-cohere-hairline">
-              {formationsFaced.map(([fmt]) => (
+          </div>
+        </div>
+      </div>
+
+      <HowToUse />
+
+      {club && <LiveSeason club={club} clubs={clubs} onAnalyse={chooseClub} />}
+
+      {loading && !team ? (
+        <LoadingState text={`Loading ${club}'s defensive profile…`} />
+      ) : error ? (
+        <ErrorState
+          error={error}
+          notFoundTitle={`No full-season profile for ${club}`}
+          notFoundHint="This club wasn't in the Premier League in the latest completed season. Pick another club."
+          failTitle="Couldn't load this club's profile"
+          onRetry={retry}
+        />
+      ) : team ? (
+        <SeasonProfile team={team} highlightedPos={highlightedPos} setHighlightedPos={setHighlightedPos} clubs={clubs} onAnalyse={chooseClub} />
+      ) : null}
+    </div>
+  );
+}
+
+function HowToUse() {
+  return (
+    <details className="cohere-card-white p-4 group">
+      <summary className="cursor-pointer list-none flex items-center justify-between text-sm font-semibold text-cohere-primary">
+        <span className="flex items-center gap-2">
+          <Info size={16} className="text-cohere-action-blue" /> What this page is for
+        </span>
+        <ChevronDown size={16} className="text-cohere-slate transition-transform group-open:rotate-180" />
+      </summary>
+      <ul className="mt-3 space-y-1.5 text-sm text-cohere-slate list-disc pl-5">
+        <li>
+          <strong className="text-cohere-ink">Coaches and analysts:</strong> find the channel to attack. If a club concedes
+          far more than average to wingers, overload the flanks; if strikers rarely score against them, look for goals
+          from midfield.
+        </li>
+        <li>
+          <strong className="text-cohere-ink">Fantasy managers:</strong> pick attackers whose position this week&apos;s
+          opponent is weak against, and defenders facing sides that rarely score.
+        </li>
+        <li>
+          <strong className="text-cohere-ink">Bettors and fans:</strong> check whether a defence is as good away as at home,
+          how often it keeps a clean sheet, and which formations have caused it problems.
+        </li>
+        <li>
+          Positions are compared with the league average for that role. Red means at least 25% more goals + assists
+          conceded than average (a weak spot), green at least 25% fewer (a strength).
+        </li>
+      </ul>
+    </details>
+  );
+}
+
+/* ── This season, live from ESPN ── */
+
+function LiveSeason({ club, clubs, onAnalyse }: { club: string; clubs: string[]; onAnalyse: (c: string) => void }) {
+  const { data, error, loading, retry } = useLiveData<TeamProfileResponse>(espnSlug(club), fetchTeamProfile);
+
+  const league = data?.team.league;
+  const leagueResults = useMemo(
+    () => (data && league ? data.results.filter((r) => r.competition_code === league.code && r.completed) : []),
+    [data, league]
+  );
+  const nextLeague = data && league ? data.fixtures.find((f) => f.competition_code === league.code) : undefined;
+  const conceded = leagueResults.reduce((sum, r) => sum + (r.goals_against ?? 0), 0);
+  const cleanSheets = leagueResults.filter((r) => (r.goals_against ?? 0) === 0).length;
+  const withShots = leagueResults.filter((r) => r.stats?.shots_conceded != null);
+  const shotsConceded = withShots.length
+    ? withShots.reduce((sum, r) => sum + (r.stats?.shots_conceded ?? 0), 0) / withShots.length
+    : null;
+  const lastSix = leagueResults.slice(0, 6).reverse();
+  const nextOpponent = nextLeague ? matchClub(clubs, nextLeague.opponent.name, nextLeague.opponent.slug) : undefined;
+
+  return (
+    <section className="cohere-card-white p-5 space-y-4" aria-labelledby="live-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="live-heading" className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
+          <Radio size={14} className="text-cohere-coral" /> This season so far {league ? `· ${league.name}` : ""}
+        </h2>
+        <span className="text-[11px] font-mono text-cohere-slate">Live from ESPN</span>
+      </div>
+
+      {loading && !data ? (
+        <p className="text-sm text-cohere-slate">Loading this season&apos;s results…</p>
+      ) : error || !data ? (
+        <p className="text-sm text-cohere-slate">
+          This season&apos;s live numbers couldn&apos;t be loaded.{" "}
+          <button type="button" onClick={retry} className="underline font-semibold text-cohere-primary">
+            Try again
+          </button>
+        </p>
+      ) : leagueResults.length === 0 ? (
+        <p className="text-sm text-cohere-slate">No league matches played yet this season.</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <Stat label="League position" value={data.team.standing?.rank ? ordinal(data.team.standing.rank) : "–"} hint={league?.name} />
+            <Stat
+              label="Goals conceded"
+              value={(conceded / leagueResults.length).toFixed(2)}
+              hint={`per game · ${conceded} in ${leagueResults.length}`}
+            />
+            <Stat label="Clean sheets" value={String(cleanSheets)} hint={`${Math.round((cleanSheets / leagueResults.length) * 100)}% of matches`} />
+            <Stat
+              label="Shots conceded"
+              value={shotsConceded != null ? shotsConceded.toFixed(1) : "–"}
+              hint={shotsConceded != null ? `per game · last ${withShots.length} with stats` : "No box scores yet"}
+            />
+            <div className="p-3 rounded bg-cohere-soft-stone/60 border border-cohere-hairline">
+              <div className="text-[10px] font-mono font-bold uppercase text-cohere-muted">Last {lastSix.length} (oldest → newest)</div>
+              <div className="flex gap-1 mt-2">
+                {lastSix.map((r) => (
+                  <span
+                    key={r.id}
+                    title={`${shortDate(r.date)} ${r.venue === "H" ? "vs" : "at"} ${r.opponent.name}: ${r.goals_for}–${r.goals_against}`}
+                    className={`w-6 h-6 rounded text-[11px] font-mono font-bold flex items-center justify-center ${RESULT_STYLE[r.result]}`}
+                  >
+                    {r.result}
+                  </span>
+                ))}
+              </div>
+              <div className="text-[11px] text-cohere-slate mt-1.5">
+                Conceded {lastSix.map((r) => r.goals_against ?? 0).join(", ")}
+              </div>
+            </div>
+          </div>
+
+          {nextLeague && (
+            <div className="flex flex-wrap items-center gap-3 text-sm border-t border-cohere-hairline pt-3">
+              <CalendarDays size={16} className="text-cohere-slate" />
+              <span className="text-cohere-slate">Next league match:</span>
+              <Crest src={nextLeague.opponent.logo} name={nextLeague.opponent.name} size={18} />
+              <span className="font-semibold text-cohere-primary">
+                {nextLeague.venue === "H" ? "vs" : "at"} {nextLeague.opponent.name}
+              </span>
+              <span className="text-cohere-slate font-mono text-xs">{kickoff(nextLeague.date)}</span>
+              {nextOpponent && nextOpponent !== club && (
                 <button
-                  key={fmt}
                   type="button"
-                  onClick={() => setSelectedFormation(fmt)}
-                  className={`px-3 py-1 text-xs font-mono font-bold rounded-pill transition-all ${
-                    selectedFormation === fmt
-                      ? "bg-cohere-primary text-white"
-                      : "text-cohere-muted hover:text-cohere-ink"
-                  }`}
+                  onClick={() => onAnalyse(nextOpponent)}
+                  className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded bg-cohere-primary text-white text-xs font-semibold"
                 >
-                  {fmt}
+                  <Swords size={13} /> Analyse {nextOpponent}
                 </button>
-              ))}
+              )}
+              <Link href={`/team/${data.team.slug}`} className={`${nextOpponent && nextOpponent !== club ? "" : "ml-auto"} text-xs font-semibold text-cohere-action-blue hover:underline`}>
+                Team page →
+              </Link>
             </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Stat({ label, value, hint, accent }: { label: string; value: string; hint?: string; accent?: string }) {
+  return (
+    <div className="p-3 rounded bg-cohere-soft-stone/60 border border-cohere-hairline">
+      <div className="text-[10px] font-mono font-bold uppercase text-cohere-muted">{label}</div>
+      <div className={`text-xl font-bold font-mono mt-1 ${accent || "text-cohere-primary"}`}>{value}</div>
+      {hint && <div className="text-[11px] text-cohere-slate mt-0.5">{hint}</div>}
+    </div>
+  );
+}
+
+/* ── Latest completed season, from transfermarkt-datasets ── */
+
+function SeasonProfile({
+  team,
+  highlightedPos,
+  setHighlightedPos,
+  clubs,
+  onAnalyse,
+}: {
+  team: OppositionConcededTeam;
+  highlightedPos: string | null;
+  setHighlightedPos: (p: string | null) => void;
+  clubs: string[];
+  onAnalyse: (c: string) => void;
+}) {
+  const roles = [...POSITIONS].sort((a, b) => involvement(team.positions[b]) - involvement(team.positions[a]));
+  const weakest = roles.filter((r) => exposure(team.positions[r]) === "weak");
+  const strongest = [...roles].reverse().filter((r) => exposure(team.positions[r]) === "strong");
+  const current = highlightedPos ? team.positions[highlightedPos] : null;
+  const leagueAvg = team.league_goals_conceded_per_game;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-cohere-hairline pb-2">
+        <h2 className="text-lg font-display font-medium text-cohere-primary">Full season {team.season}</h2>
+        <span className="text-[11px] font-mono text-cohere-slate">
+          Latest completed Premier League season in the source data · {team.matches} matches
+        </span>
+      </div>
+
+      {/* Headline numbers */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Kpi
+          label="Goals conceded"
+          value={`${team.goals_conceded_per_game} / game`}
+          hint={`${team.goals_conceded_total ?? "–"} in total${team.goals_conceded_rank ? ` · ranked ${ordinal(team.goals_conceded_rank)} of 20 (1st = fewest)` : ""}${
+            leagueAvg ? ` · league average ${leagueAvg}` : ""
+          }`}
+          accent={leagueAvg && team.goals_conceded_per_game <= leagueAvg ? "text-cohere-deep-green" : "text-cohere-coral"}
+        />
+        <Kpi
+          label="Clean sheets"
+          value={team.overall ? String(team.overall.clean_sheets) : "–"}
+          hint={team.overall ? `${Math.round((team.overall.clean_sheets / team.overall.matches) * 100)}% of matches · conceded 2+ in ${team.overall.conceded_2_plus}` : undefined}
+        />
+        <Kpi
+          label="Shots conceded"
+          value={team.shots_conceded_per_game != null ? `${team.shots_conceded_per_game} / game` : "–"}
+          hint={
+            team.shots_on_target_conceded_per_game != null
+              ? `${team.shots_on_target_conceded_per_game} on target · ${team.corners_conceded_per_game} corners per game`
+              : "Not available for this club"
+          }
+        />
+        <Kpi
+          label="Defensive rating"
+          value={`${team.overall_defensive_rating} / 10`}
+          hint="Goals conceded per game scaled across the league: 10 = fewest, 0 = most"
+        />
+      </div>
+
+      {/* Home / away */}
+      {team.home && team.away && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {([["Home", team.home, Home], ["Away", team.away, Plane]] as const).map(([label, split, Icon]) => (
+            <div key={label} className="cohere-card-white p-4 flex items-center gap-4">
+              <Icon size={20} className="text-cohere-slate shrink-0" />
+              <div className="flex-1">
+                <div className="text-xs font-mono font-bold uppercase text-cohere-muted">{label}</div>
+                <div className="text-sm text-cohere-ink mt-0.5">
+                  <strong className="font-mono text-cohere-primary text-base">{split.goals_conceded_per_game}</strong> conceded per game ·{" "}
+                  {split.clean_sheets} clean sheet{split.clean_sheets === 1 ? "" : "s"} in {split.matches} · 2+ conceded{" "}
+                  {split.conceded_2_plus === 1 ? "once" : `${split.conceded_2_plus} times`}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Summary sentence */}
+      <div className="rounded-lg border border-cohere-hairline bg-cohere-soft-stone/50 p-4 text-sm text-cohere-ink flex gap-3">
+        <ShieldCheck size={18} className="text-cohere-deep-green shrink-0 mt-0.5" />
+        <p>
+          {weakest.length
+            ? `Weak spots: ${weakest.map((r) => ROLE_LABELS[r].toLowerCase() + "s").join(", ")} (well above the league average for goals + assists conceded). `
+            : "No position stands out as a weak spot: every role is within 25% of the league average or better. "}
+          {strongest.length >= 4
+            ? `Well below the league average against ${strongest.length} of ${POSITIONS.length} positions${
+                strongest.length < POSITIONS.length
+                  ? `; closest to average against ${roles
+                      .filter((r) => !strongest.includes(r))
+                      .map((r) => ROLE_LABELS[r].toLowerCase() + "s")
+                      .join(" and ")}`
+                  : ""
+              }.`
+            : strongest.length
+            ? `Strongest against ${strongest.map((r) => ROLE_LABELS[r].toLowerCase() + "s").join(" and ")}.`
+            : ""}
+          {team.home && team.away && Math.abs(team.home.goals_conceded_per_game - team.away.goals_conceded_per_game) >= 0.3
+            ? ` They concede noticeably more ${team.away.goals_conceded_per_game > team.home.goals_conceded_per_game ? "away" : "at home"} (${team.home.goals_conceded_per_game} home vs ${team.away.goals_conceded_per_game} away).`
+            : ""}
+        </p>
+      </div>
+
+      {/* Pitch and inspector */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 lg:self-start product-card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
+              <Layers size={14} className="text-cohere-coral" /> Goals + assists conceded, by the attacker&apos;s position
+            </h3>
+            <span className="text-[11px] font-mono text-cohere-slate">{team.club} defend the bottom goal</span>
           </div>
 
-          {/* Interactive Pitch Board */}
           <div className="relative w-full aspect-[4/3] rounded-lg overflow-hidden border border-cohere-deep-green/40 bg-[#003c33] shadow-md">
-            {/* Pitch Markings */}
             <div className="absolute inset-4 border border-white/25 rounded-md pointer-events-none" />
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 w-48 h-24 border border-white/25 border-t-0 rounded-b-md pointer-events-none" />
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 w-20 h-10 border border-white/25 border-t-0 rounded-b-sm pointer-events-none" />
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 w-48 h-20 border border-white/25 border-t-0 rounded-b-md pointer-events-none" />
             <div className="absolute top-1/2 left-4 right-4 h-px bg-white/25 -translate-y-1/2 pointer-events-none" />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full border border-white/25 pointer-events-none" />
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-48 h-24 border border-white/25 border-b-0 rounded-t-md pointer-events-none" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border border-white/25 pointer-events-none" />
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-48 h-20 border border-white/40 border-b-0 rounded-t-md pointer-events-none" />
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-20 h-8 border border-white/40 border-b-0 rounded-t-sm pointer-events-none" />
+            <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-mono text-white/60 pointer-events-none">{team.club} goal</div>
 
-            {/* Position Nodes */}
             {POSITIONS.map((pos) => {
-              const coords = pitchCoords[pos];
-              if (!coords) return null;
-              const posStat = teamData?.positions[pos];
-              const score = involvement(posStat);
+              const stat = team.positions[pos];
+              const score = involvement(stat);
               const isSelected = highlightedPos === pos;
-
-              // Color badge by goals + assists conceded per game to this role
-              const bgColor =
-                score >= 0.4
-                  ? "bg-cohere-coral text-white"
-                  : score >= 0.15
-                  ? "bg-white text-cohere-primary"
-                  : "bg-cohere-pale-green text-cohere-deep-green";
-
               return (
                 <button
                   key={pos}
                   type="button"
-                  style={{ top: coords.top, left: coords.left }}
+                  style={{ top: PITCH[pos].top, left: PITCH[pos].left }}
                   onClick={() => setHighlightedPos(isSelected ? null : pos)}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 transition-all group z-10 ${
-                    isSelected ? "scale-125 ring-4 ring-white" : "hover:scale-110"
+                  aria-pressed={isSelected}
+                  aria-label={`${ROLE_LABELS[pos]}: ${score} goals + assists conceded per game`}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 transition-all z-10 flex flex-col items-center ${
+                    isSelected ? "scale-125" : "hover:scale-110"
                   }`}
-                  title={`${coords.label}: ${score} goals + assists conceded per game`}
                 >
-                  <div
-                    className={`w-10 h-10 rounded-full flex flex-col items-center justify-center font-bold font-mono text-xs shadow-md border border-white/40 transition-transform ${bgColor}`}
+                  <span
+                    className={`w-10 h-10 rounded-full flex items-center justify-center font-bold font-mono text-xs shadow-md border ${
+                      isSelected ? "border-white ring-4 ring-white/70" : "border-white/40"
+                    } ${EXPOSURE_STYLE[exposure(stat)]}`}
                   >
-                    <span>{pos}</span>
-                  </div>
-                  <div className="text-[9px] font-mono font-bold text-white bg-cohere-primary/90 px-1 rounded mt-0.5 tracking-tight border border-white/20 whitespace-nowrap">
-                    {posStat ? `${score} G+A` : ""}
-                  </div>
+                    {pos}
+                  </span>
+                  <span className="text-[9px] font-mono font-bold text-white bg-cohere-primary/90 px-1 rounded mt-0.5 border border-white/20 whitespace-nowrap">
+                    {score} G+A
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center justify-between text-xs text-cohere-slate pt-1 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-cohere-slate font-mono">
             <span>
-              {formationStat
-                ? `vs ${selectedFormation}: ${formationStat.goals_conceded_per_game} goals conceded per game (${formationStat.matches} matches)`
-                : "Click any position to see what this club conceded to it"}
+              Per game, vs the league average for each role
+              {team.other_goals_conceded
+                ? ` · plus ${team.other_goals_conceded} other goal${team.other_goals_conceded === 1 ? "" : "s"} (own goals, goalkeepers, unknown position)`
+                : ""}
             </span>
-            <div className="flex items-center gap-3 text-[11px]">
+            <span className="flex items-center gap-3">
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-cohere-coral" /> 0.4+ G+A / game
+                <span className="w-2.5 h-2.5 rounded-full bg-cohere-coral" /> weak spot
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-white border border-cohere-hairline" /> 0.15–0.4
+                <span className="w-2.5 h-2.5 rounded-full bg-white border border-cohere-hairline" /> about average
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-cohere-pale-green border border-cohere-deep-green/30" /> under 0.15
+                <span className="w-2.5 h-2.5 rounded-full bg-cohere-pale-green border border-cohere-deep-green/30" /> strength
               </span>
-            </div>
+            </span>
           </div>
         </div>
 
-        {/* Positional Inspector Panel (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
           <div className="cohere-card-white p-5">
             <div className="flex items-center justify-between pb-3 border-b border-cohere-hairline">
-              <div className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
+              <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
                 <Target size={14} className="text-cohere-coral" />
-                <span>
-                  {highlightedPos
-                    ? pitchCoords[highlightedPos]?.label
-                    : "Select Position on Pitch"}
-                </span>
-              </div>
+                {highlightedPos ? `${ROLE_LABELS[highlightedPos]} (${highlightedPos})` : "Pick a position"}
+              </h3>
               {highlightedPos && (
-                <button
-                  type="button"
-                  onClick={() => setHighlightedPos(null)}
-                  className="text-[11px] font-mono text-cohere-coral hover:underline"
-                >
+                <button type="button" onClick={() => setHighlightedPos(null)} className="text-[11px] font-mono text-cohere-coral hover:underline">
                   Clear
                 </button>
               )}
             </div>
-
-            {currentPosStat ? (
-              <div className="mt-4 space-y-4">
-                <div className="p-3.5 rounded-lg bg-cohere-soft-stone border border-cohere-hairline flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] font-mono text-cohere-muted uppercase font-bold">
-                      Goals + assists conceded
-                    </span>
-                    <div className="text-2xl font-bold font-mono text-cohere-coral">
-                      {involvement(currentPosStat)} / game
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xs font-bold text-cohere-primary">Season totals</span>
-                    <div className="text-[11px] text-cohere-coral font-medium">
-                      {currentPosStat.goals_conceded_total} goals, {currentPosStat.assists_conceded_total} assists
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  {[
-                    { label: "Goals conceded to this position", value: currentPosStat.goals_conceded_per_game, color: "bg-cohere-coral" },
-                    { label: "Assists conceded to this position", value: currentPosStat.assists_conceded_per_game, color: "bg-cohere-action-blue" },
-                  ].map((row) => (
-                    <div key={row.label} className="p-3 rounded-sm bg-cohere-soft-stone/40 border border-cohere-hairline">
-                      <div className="flex justify-between text-xs mb-1.5">
-                        <span className="text-cohere-ink font-medium">{row.label}</span>
-                        <span className="font-bold font-mono text-cohere-primary">{row.value} / game</span>
-                      </div>
-                      <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
-                        <div className={`${row.color} h-full rounded-full`} style={{ width: `${Math.min(100, row.value * 200)}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+            {current && highlightedPos ? (
+              <RoleDetail role={highlightedPos} stat={current} />
             ) : (
-              <div className="py-12 text-center text-xs text-cohere-muted space-y-2">
-                <Info size={24} className="mx-auto text-cohere-slate opacity-60" />
-                <p>Click on ST, LW, RW, CAM, CM, LB, CB, or RB on the pitch to see goals and assists conceded to that role.</p>
-              </div>
+              <p className="py-8 text-center text-xs text-cohere-muted">
+                Click a position on the pitch or in the list to compare it with the league.
+              </p>
             )}
           </div>
 
-          {/* All Positions Overview List */}
           <div className="cohere-card-white p-4">
-            <div className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider mb-2.5">
-              Conceded by Position (goals + assists per game)
-            </div>
-            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              {[...POSITIONS]
-                .sort((a, b) => involvement(teamData?.positions[b]) - involvement(teamData?.positions[a]))
-                .map((p) => {
-                const s = teamData?.positions[p];
+            <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider mb-2.5">All positions, most conceded first</h3>
+            <div className="space-y-1.5">
+              {roles.map((p) => {
+                const s = team.positions[p];
                 if (!s) return null;
+                const exp = exposure(s);
                 return (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setHighlightedPos(p)}
                     className={`w-full p-2 rounded-sm text-left flex items-center justify-between transition-colors border ${
-                      highlightedPos === p
-                        ? "bg-cohere-soft-stone border-cohere-coral"
-                        : "bg-white border-cohere-hairline hover:bg-cohere-soft-stone/40"
+                      highlightedPos === p ? "bg-cohere-soft-stone border-cohere-coral" : "bg-white border-cohere-hairline hover:bg-cohere-soft-stone/40"
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-cohere-primary w-7 text-center rounded bg-cohere-soft-stone py-0.5 border border-cohere-hairline">
-                        {p}
-                      </span>
-                      <span className="text-xs text-cohere-ink font-medium">
-                        {pitchCoords[p]?.label.split(" ")[0]}
-                      </span>
-                    </div>
-                    <div className="text-right flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-cohere-primary">{s.goals_conceded_total} G</span>
-                      <span className="text-[10px] font-mono font-bold text-cohere-coral px-1.5 py-0.5 rounded bg-cohere-soft-stone border border-cohere-coral/30">
-                        {involvement(s)} / gm
-                      </span>
-                    </div>
+                    <span className="flex items-center gap-2">
+                      <span className={`text-[11px] font-mono font-bold w-9 text-center rounded py-0.5 border border-cohere-hairline ${EXPOSURE_STYLE[exp]}`}>{p}</span>
+                      <span className="text-xs text-cohere-ink font-medium">{ROLE_LABELS[p]}</span>
+                    </span>
+                    <span className="text-right text-[11px] font-mono text-cohere-slate">
+                      <strong className="text-cohere-primary">{involvement(s)}</strong> / gm
+                      {s.league_average_per_game != null && <> · avg {s.league_average_per_game}</>}
+                      {s.league_rank != null && <> · {ordinal(s.league_rank)}</>}
+                    </span>
                   </button>
                 );
               })}
             </div>
+            <p className="text-[10px] text-cohere-slate mt-2">Rank: 1st = conceded the fewest to that role in the league.</p>
           </div>
         </div>
       </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Formations team={team} />
+        <ScorersAgainst team={team} clubs={clubs} onAnalyse={onAnalyse} />
+      </div>
+
+      <MatchTimeline team={team} />
+
+      <p className="text-[11px] font-mono text-cohere-slate">
+        Source: {team.source}. Positions are each player&apos;s main position on Transfermarkt, not where they stood in that match.
+      </p>
     </div>
+  );
+}
+
+function Kpi({ label, value, hint, accent }: { label: string; value: string; hint?: string; accent?: string }) {
+  return (
+    <div className="cohere-card-white">
+      <div className="text-xs uppercase font-mono tracking-wider font-bold text-cohere-muted">{label}</div>
+      <div className={`text-2xl font-bold font-mono mt-1 ${accent || "text-cohere-primary"}`}>{value}</div>
+      {hint && <div className="text-xs text-cohere-slate mt-1">{hint}</div>}
+    </div>
+  );
+}
+
+function RoleDetail({ role, stat }: { role: string; stat: PositionalConcededStat }) {
+  const total = involvement(stat);
+  const avg = stat.league_average_per_game ?? null;
+  const max = Math.max(total, avg ?? 0, 0.01);
+  const diff = avg ? Math.round(((total - avg) / avg) * 100) : null;
+  return (
+    <div className="mt-4 space-y-4">
+      <div className="p-3.5 rounded-lg bg-cohere-soft-stone border border-cohere-hairline flex items-center justify-between">
+        <div>
+          <span className="text-[10px] font-mono text-cohere-muted uppercase font-bold">Goals + assists conceded</span>
+          <div className="text-2xl font-bold font-mono text-cohere-coral">{total} / game</div>
+        </div>
+        <div className="text-right text-[11px] text-cohere-slate">
+          <div className="font-bold text-cohere-primary">Season totals</div>
+          {stat.goals_conceded_total} goals, {stat.assists_conceded_total} assists
+        </div>
+      </div>
+      {avg != null && (
+        <div className="space-y-2">
+          {[
+            { label: "This club", value: total, color: "bg-cohere-coral" },
+            { label: "League average", value: avg, color: "bg-cohere-slate" },
+          ].map((row) => (
+            <div key={row.label}>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-cohere-ink">{row.label}</span>
+                <span className="font-mono font-bold text-cohere-primary">{row.value}</span>
+              </div>
+              <div className="w-full bg-cohere-soft-stone h-2 rounded-full overflow-hidden">
+                <div className={`${row.color} h-full rounded-full`} style={{ width: `${(row.value / max) * 100}%` }} />
+              </div>
+            </div>
+          ))}
+          <p className="text-xs text-cohere-slate">
+            {diff === null || diff === 0
+              ? "Exactly the league average."
+              : `${Math.abs(diff)}% ${diff > 0 ? "more" : "fewer"} than the average club conceded to ${ROLE_LABELS[role].toLowerCase()}s`}
+            {stat.league_rank ? ` · ranked ${ordinal(stat.league_rank)} of 20 (1st = fewest).` : "."}
+          </p>
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="p-2 rounded bg-cohere-soft-stone/40 border border-cohere-hairline">
+          Goals: <strong className="font-mono">{stat.goals_conceded_per_game}</strong> / game
+        </div>
+        <div className="p-2 rounded bg-cohere-soft-stone/40 border border-cohere-hairline">
+          Assists: <strong className="font-mono">{stat.assists_conceded_per_game}</strong> / game
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Formations({ team }: { team: OppositionConcededTeam }) {
+  const rows = Object.entries(team.formations || {}).sort((a, b) => b[1].matches - a[1].matches || a[0].localeCompare(b[0]));
+  const base = team.goals_conceded_per_game;
+  const max = Math.max(...rows.map(([, f]) => f.goals_conceded_per_game), 0.01);
+  return (
+    <section className="cohere-card-white p-5">
+      <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider mb-1">Goals conceded by the opponent&apos;s formation</h3>
+      <p className="text-[11px] text-cohere-slate mb-3">
+        Season average: {base} per game. Formations seen fewer than {SMALL_SAMPLE} times are greyed out: too few matches to read much into.
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-cohere-slate">No formation data for this season.</p>
+      ) : (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-[10px] font-mono uppercase text-cohere-muted text-left">
+              <th className="py-1 font-bold">Formation</th>
+              <th className="py-1 font-bold text-right">Matches</th>
+              <th className="py-1 font-bold pl-3">Conceded / game</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([fmt, f]) => {
+              const small = f.matches < SMALL_SAMPLE;
+              const worse = f.goals_conceded_per_game > base;
+              return (
+                <tr key={fmt} className={`border-t border-cohere-hairline ${small ? "opacity-50" : ""}`}>
+                  <td className="py-1.5 font-mono font-semibold text-cohere-primary">{fmt}</td>
+                  <td className="py-1.5 text-right font-mono">{f.matches}</td>
+                  <td className="py-1.5 pl-3">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-1.5 bg-cohere-soft-stone rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${worse ? "bg-cohere-coral" : "bg-cohere-deep-green"}`}
+                          style={{ width: `${(f.goals_conceded_per_game / max) * 100}%` }}
+                        />
+                      </div>
+                      <span className="font-mono font-bold w-9 text-right">{f.goals_conceded_per_game.toFixed(2)}</span>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function ScorersAgainst({ team, clubs, onAnalyse }: { team: OppositionConcededTeam; clubs: string[]; onAnalyse: (c: string) => void }) {
+  const rows = team.top_scorers_against || [];
+  return (
+    <section className="cohere-card-white p-5">
+      <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider mb-1">Who hurt them most</h3>
+      <p className="text-[11px] text-cohere-slate mb-3">Opposing players with the most goals against {team.club} in {team.season}.</p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-cohere-slate">No goals recorded against this club.</p>
+      ) : (
+        <ol className="space-y-2">
+          {rows.map((p, i) => (
+            <li key={p.player_id} className="flex items-center gap-3">
+              <span className="w-4 text-[11px] font-mono font-bold text-cohere-slate">{i + 1}</span>
+              <span className="w-9 h-9 rounded-full overflow-hidden border border-cohere-hairline bg-cohere-soft-stone shrink-0">
+                <PlayerPhoto srcs={[p.photo]} name={p.name} size={36} />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-semibold text-cohere-primary truncate">{p.name}</span>
+                {clubs.includes(p.club) ? (
+                  <button type="button" onClick={() => onAnalyse(p.club)} className="text-[11px] text-cohere-action-blue hover:underline">
+                    {p.club}
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-cohere-slate">{p.club}</span>
+                )}
+              </span>
+              <span className="text-xs font-mono text-cohere-ink whitespace-nowrap">
+                <strong>{p.goals}</strong> G · {p.assists} A
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function MatchTimeline({ team }: { team: OppositionConcededTeam }) {
+  const rows = team.matches_list || [];
+  if (rows.length === 0) return null;
+  const max = Math.max(...rows.map((r) => r.goals_against), 1);
+  return (
+    <section className="cohere-card-white p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider">Goals conceded, match by match</h3>
+        <span className="flex items-center gap-3 text-[11px] font-mono text-cohere-slate">
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-cohere-primary" /> home
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm bg-cohere-action-blue" /> away
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-sm border-2 border-cohere-deep-green" /> clean sheet
+          </span>
+        </span>
+      </div>
+      <div className="flex items-end gap-[3px] h-32" role="list" aria-label="Goals conceded in each league match, oldest first">
+        {rows.map((r, i) => {
+          const result = r.goals_for > r.goals_against ? "W" : r.goals_for === r.goals_against ? "D" : "L";
+          const label = `${r.date} ${r.venue === "H" ? "vs" : "at"} ${r.opponent}: ${r.goals_for}–${r.goals_against} (${result})${
+            r.opponent_formation ? `, opponent in ${r.opponent_formation}` : ""
+          }`;
+          return (
+            <div key={`${r.date}-${i}`} role="listitem" title={label} aria-label={label} className="flex-1 h-full flex flex-col justify-end">
+              {r.goals_against === 0 ? (
+                <div className="h-2 rounded-sm border-2 border-cohere-deep-green" />
+              ) : (
+                <div
+                  className={`rounded-sm ${r.venue === "H" ? "bg-cohere-primary" : "bg-cohere-action-blue"}`}
+                  style={{ height: `${(r.goals_against / max) * 100}%` }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-between text-[10px] font-mono text-cohere-slate mt-1.5">
+        <span>{rows[0].date}</span>
+        <span>Tallest bar = {max} goals · hover a bar for the match</span>
+        <span>{rows[rows.length - 1].date}</span>
+      </div>
+    </section>
   );
 }

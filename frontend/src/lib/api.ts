@@ -335,6 +335,36 @@ export interface PositionalConcededStat {
   assists_conceded_per_game: number;
   goals_conceded_total: number;
   assists_conceded_total: number;
+  /** League average goals + assists conceded per game to this role. */
+  league_average_per_game?: number;
+  /** 1 = conceded the fewest goals + assists to this role in the league. */
+  league_rank?: number;
+}
+
+export interface ConcededSplit {
+  matches: number;
+  goals_conceded: number;
+  goals_conceded_per_game: number;
+  clean_sheets: number;
+  conceded_2_plus: number;
+}
+
+export interface ConcededMatch {
+  date: string;
+  opponent: string;
+  venue: "H" | "A";
+  goals_for: number;
+  goals_against: number;
+  opponent_formation: string | null;
+}
+
+export interface ScorerAgainst {
+  player_id: number;
+  name: string;
+  club: string;
+  goals: number;
+  assists: number;
+  photo?: string | null;
 }
 
 export interface OppositionConcededTeam {
@@ -342,9 +372,20 @@ export interface OppositionConcededTeam {
   season: string;
   matches: number;
   goals_conceded_per_game: number;
+  goals_conceded_total?: number;
+  /** 1 = fewest goals conceded in the league. */
+  goals_conceded_rank?: number;
+  league_goals_conceded_per_game?: number;
+  /** Own goals, goalkeepers' goals and scorers without a recorded position. */
+  other_goals_conceded?: number;
   shots_conceded_per_game?: number;
   shots_on_target_conceded_per_game?: number;
   corners_conceded_per_game?: number;
+  overall?: ConcededSplit;
+  home?: ConcededSplit;
+  away?: ConcededSplit;
+  matches_list?: ConcededMatch[];
+  top_scorers_against?: ScorerAgainst[];
   positions: Record<string, PositionalConcededStat>;
   formations: Record<string, { goals_conceded_per_game: number; matches: number }>;
   overall_defensive_rating: number;
@@ -520,6 +561,13 @@ export async function fetchOppositionAgainst(club?: string): Promise<Record<stri
   const url = club ? `${API_BASE}/opposition-against?club=${encodeURIComponent(club)}` : `${API_BASE}/opposition-against`;
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch opposition conceded stats");
+  return res.json();
+}
+
+/** One club's opposition profile; throws ApiError (404 when the club wasn't in that season). */
+export async function fetchOppositionClub(club: string): Promise<OppositionConcededTeam> {
+  const res = await fetch(`${API_BASE}/opposition-against?club=${encodeURIComponent(club)}`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Could not load this club's defensive profile");
   return res.json();
 }
 

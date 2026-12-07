@@ -196,7 +196,7 @@ A rejected run restores every file and fails the workflow, so GitHub emails the 
 - **Substitution Timeline Simulation (`/simulation`)**: Heuristic fatigue-based estimate of a substitution's projected xG change via `POST /api/v1/simulation/tactical` (not a Monte Carlo simulation; it ignores which players are swapped).
 - **Goal Frame Shot Map (`GoalShotMap.tsx` on `/player/[id]`)**: Goalpost vectoring highlighting post-shot xG, woodwork strikes, and saved efforts.
 - **In-Play Disciplinary & Foul Alerts (`/inplay-fouls`)**: Live foul counter with configurable automated Telegram bot alert thresholds.
-- **Opposition / Conceded Analysis (`/opposition`)**: Goals and assists each club conceded in 2025/26 by the scorer's position, split by the formation the opponent used, plus shots and corners conceded.
+- **Opposition Analysis (`/opposition`)**: scout how a club concedes. This season's live numbers from ESPN (position, goals and shots conceded, clean sheets, last six, next opponent), then the latest completed season from transfermarkt-datasets: goals + assists conceded by the attacker's position compared with the league average and ranked, home/away splits, goals conceded by opponent formation (small samples flagged), the players who scored most against them, and a match-by-match chart. The transfermarkt-datasets mirror has not published 2026/27 matches yet, so the in-depth view is 2025/26.
 - **1v1 Comparison Matrix (`/comparison`)**: Radar chart comparing two players' real 2025/26 goals, assists, minutes, cards and market value.
 - **Leaderboard compare**: on the live leaderboards, **Compare** on any two rows opens them side by side: league goals, assists, minutes and per-90 rates, plus all-competition season totals from their player pages.
 
