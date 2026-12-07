@@ -3,6 +3,7 @@
  */
 
 import { authHeaders } from "./session";
+import { registerPlayerPhotos } from "./logos";
 
 const rawBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
 /** Absolute base URL of the FastAPI v1 API (set NEXT_PUBLIC_API_URL at build time). */
@@ -47,6 +48,8 @@ export interface HealthStatus {
 export interface PlayerRecord {
   player_id: number;
   name: string;
+  /** Transfermarkt portrait (transfermarkt-datasets), when there is one. */
+  photo?: string | null;
   club: string;
   age: number;
   position: string;
@@ -432,7 +435,9 @@ export async function fetchHealth(): Promise<HealthStatus> {
 export async function fetchPlayers(): Promise<PlayerRecord[]> {
   const res = await fetch(`${API_BASE}/players`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch players");
-  return res.json();
+  const players: PlayerRecord[] = await res.json();
+  registerPlayerPhotos(players);
+  return players;
 }
 
 export async function fetchClubs(): Promise<string[]> {

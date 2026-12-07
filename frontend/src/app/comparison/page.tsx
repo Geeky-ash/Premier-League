@@ -168,7 +168,7 @@ export default function ComparisonPage() {
           >
             <div className="relative w-16 h-16 rounded-full shrink-0 border border-cohere-hairline overflow-hidden bg-cohere-soft-stone shadow-sm">
               <Image
-                src={getPlayerPhoto(playerA.name)}
+                src={playerA.photo || getPlayerPhoto(playerA.name)}
                 alt={playerA.name}
                 width={64}
                 height={64}
@@ -239,7 +239,7 @@ export default function ComparisonPage() {
           >
             <div className="relative w-16 h-16 rounded-full shrink-0 border border-cohere-hairline overflow-hidden bg-cohere-soft-stone shadow-sm">
               <Image
-                src={getPlayerPhoto(playerB.name)}
+                src={playerB.photo || getPlayerPhoto(playerB.name)}
                 alt={playerB.name}
                 width={64}
                 height={64}

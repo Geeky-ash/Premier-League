@@ -7,7 +7,7 @@ data/raw/:
 
 - real_pl_games.csv          one row per league match (clubs, score, formations)
 - real_pl_appearances.csv    one row per player per match (minutes, goals, assists, cards, started)
-- real_pl_players.csv        player profiles (birth date, position, sub-position)
+- real_pl_players.csv        player profiles (birth date, position, sub-position, photo URL)
 - real_pl_valuations.csv     market value history for those players
 
 Never crashes for lack of network: if the download fails, the cached CSVs are used; if there is no
@@ -146,7 +146,7 @@ def download_real_player_tables() -> Dict[str, pd.DataFrame]:
     player_ids = set(apps["player_id"].astype(int))
     players = _download_csv("players")
     players = players[players["player_id"].isin(player_ids)][
-        ["player_id", "name", "date_of_birth", "position", "sub_position", "foot", "height_in_cm"]
+        ["player_id", "name", "date_of_birth", "position", "sub_position", "foot", "height_in_cm", "image_url"]
     ]
 
     vals = _download_csv("player_valuations")

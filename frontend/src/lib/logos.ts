@@ -169,7 +169,6 @@ export const PLAYER_PHOTO_MAP: Record<string, string> = {
   "Erling Haaland": "p223094",
   "Bukayo Saka": "p223340",
   "Cole Palmer": "p244851",
-  "Mohamed Salah": "p118748",
   "Bruno Fernandes": "p141746",
   "Declan Rice": "p204480",
   "Alexander Isak": "p219168",
@@ -179,17 +178,12 @@ export const PLAYER_PHOTO_MAP: Record<string, string> = {
   "Phil Foden": "p209244",
   "Son Heung-min": "p85971",
   "Kevin De Bruyne": "p61366",
-  "Virgil van Dijk": "p97032",
   "William Saliba": "p243568",
-  "Gabriel Magalhães": "p225244",
   "David Raya": "p154561",
-  "Alisson Becker": "p116535",
   "Ederson": "p121160",
   "Anthony Gordon": "p232826",
   "Eberechi Eze": "p232413",
-  "Antoine Semenyo": "p243594",
   "Bryan Mbeumo": "p244723",
-  "Matheus Cunha": "p244855",
   "Kobbie Mainoo": "p493105",
   "Trent Alexander-Arnold": "p169187",
   "Rodri": "p220566",
@@ -465,6 +459,19 @@ const GLOBAL_PLAYER_PHOTOS: Record<string, string> = {
   "davies": "https://images.fotmob.com/image_resources/playerimages/802498.png",
 };
 
+/**
+ * Photos from the Premier League dataset (Transfermarkt portraits, sent with /api/v1/players),
+ * keyed by lower-case name. Filled by fetchPlayers(); checked before the hand-made lists below.
+ */
+const DATASET_PHOTOS = new Map<string, string>();
+
+export function registerPlayerPhotos(players: { name: string; photo?: string | null }[]): void {
+  for (const p of players) {
+    const key = p.name?.trim().toLowerCase();
+    if (key && p.photo && !DATASET_PHOTOS.has(key)) DATASET_PHOTOS.set(key, p.photo);
+  }
+}
+
 export function getPlayerHeadshot(playerName?: string, teamSlug?: string): string {
   if (!playerName) {
     return "/fallback-player-avatar.svg";
@@ -472,6 +479,12 @@ export function getPlayerHeadshot(playerName?: string, teamSlug?: string): strin
 
   const cleanName = playerName.trim();
   const lowerName = cleanName.toLowerCase();
+
+  // 0. The dataset's own photo for this exact player
+  const datasetPhoto = DATASET_PHOTOS.get(lowerName);
+  if (datasetPhoto) {
+    return datasetPhoto;
+  }
 
   // 1. Check Premier League mapped photo IDs (p{id})
   const plCode = PLAYER_PHOTO_MAP[cleanName] || PLAYER_PHOTO_MAP[lowerName];

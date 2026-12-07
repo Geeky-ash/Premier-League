@@ -45,7 +45,8 @@ services:
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       # Optional email for password reset links and goal-alert emails (see DEPLOYMENT.md):
-      # Resend (RESEND_API_KEY + EMAIL_FROM) or SMTP (SMTP_HOST/PORT/USER/PASS).
+      # Resend (RESEND_API_KEY + EMAIL_FROM). SMTP (SMTP_HOST/USER/PASS) needs a paid instance,
+      # because the free plan blocks outgoing SMTP ports.
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

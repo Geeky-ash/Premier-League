@@ -43,6 +43,12 @@ def test_get_players(client: TestClient):
     # Columns the real source does not have must not be served (they used to be invented).
     for field in ("shots", "pass_completion", "dribbles", "tackles_interceptions", "expected_goals"):
         assert field not in first
+    # Photos come from the same dataset (Transfermarkt portraits); placeholders are left out.
+    by_name = {p["name"]: p for p in players}
+    assert by_name["Virgil van Dijk"]["photo"].startswith("https://img.a.transfermarkt.technology/portrait/")
+    with_photo = [p for p in players if p.get("photo")]
+    assert len(with_photo) > 0.9 * len(players)
+    assert not any("/default." in p["photo"] for p in with_photo)
 
 
 def test_get_clubs(client: TestClient):

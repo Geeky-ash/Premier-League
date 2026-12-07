@@ -76,19 +76,32 @@ What the blueprint sets:
 ## 4b. Email (optional): password reset and goal-alert emails
 
 Without email, everything else works: "Forgot password?" says reset by email isn't set up, and goal
-alerts appear under the bell on the site only. To turn email on, add these in Render → your service →
-**Environment**, then save (Render restarts the service):
+alerts appear under the bell on the site only.
+
+**Use Resend (an HTTPS API), not SMTP, on Render's free plan.** Since September 2025 free Render
+services can't open outgoing connections on the SMTP ports (25, 465, 587), so Gmail or Brevo SMTP
+settings would fail there. SMTP only works on a paid Render instance or another host.
+
+1. Create a free account at [resend.com](https://resend.com) (3,000 emails a month, 100 a day).
+2. **Domain** (needed to email anyone other than yourself): Resend → **Domains** → **Add Domain**,
+   enter a domain you own (a subdomain such as `mail.yourdomain.com` is fine), then add the DNS
+   records Resend shows at your domain's DNS provider and click **Verify**. A `*.vercel.app` or
+   `*.onrender.com` address can't be used, because you can't add DNS records to them.
+3. Resend → **API Keys** → **Create API Key**, permission **Sending access**. Copy it (it starts with
+   `re_` and is shown once).
+4. Render → your service → **Environment**, add the variables below and **Save Changes**:
 
 | Variable | Example | Notes |
 | :--- | :--- | :--- |
-| `FRONTEND_URL` | `https://premier-league.vercel.app` | Where reset links and alert emails point |
-| `RESEND_API_KEY` | from resend.com → API Keys | Option 1. Free tier: 3,000 emails a month |
-| `EMAIL_FROM` | `PlayerStats <alerts@yourdomain.com>` | Must be on a domain you verified in Resend |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | `smtp.gmail.com`, `587`, your address, an app password | Option 2, used when `RESEND_API_KEY` is empty |
+| `FRONTEND_URL` | `https://premier-league.vercel.app` | Where reset links and alert emails point; no trailing slash |
+| `RESEND_API_KEY` | `re_...` | Secret: only ever paste it into Render |
+| `EMAIL_FROM` | `PlayerStats <no-reply@mail.yourdomain.com>` | Must be on the domain you verified. Leave empty to test before verifying |
 
-Until you verify a domain, Resend only delivers to the email address of your own Resend account, so
-other people's reset emails would not arrive. A Gmail app password (Google Account → Security →
-App passwords, needs 2-step verification) or Brevo's free SMTP works without a domain.
+To test before you have a domain, set only `RESEND_API_KEY` and `FRONTEND_URL`: emails then come from
+`onboarding@resend.dev` and are delivered only to the address you signed up to Resend with.
+
+If an email doesn't arrive, check the spam folder, then Render → **Logs** for a line starting with
+`Resend refused the email`, which gives Resend's reason.
 
 ## 5. Check it works
 

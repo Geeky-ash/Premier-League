@@ -88,6 +88,19 @@ MODELS_DIR = PROJECT_ROOT / "models" / "saved"
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 
+def _load_player_photos() -> Dict[int, str]:
+    """Transfermarkt portrait URLs by player_id (from transfermarkt-datasets), minus placeholders."""
+    path = PROJECT_ROOT / "data" / "raw" / "real_pl_players.csv"
+    try:
+        raw = pd.read_csv(path, usecols=["player_id", "image_url"])
+    except (FileNotFoundError, ValueError) as exc:  # older data without the column
+        logger.warning("No player photos loaded: %s", exc)
+        return {}
+    raw = raw.dropna()
+    raw = raw[raw["image_url"].str.startswith("https://") & ~raw["image_url"].str.contains("/default.")]
+    return {int(pid): url for pid, url in zip(raw["player_id"], raw["image_url"])}
+
+
 def _load_dotenv_file() -> None:
     """Loads optional local settings into os.environ without overriding real environment variables.
 
@@ -143,6 +156,7 @@ async def lifespan(app: FastAPI):
         run_pipeline()
 
     ml_artifacts["players_df"] = pd.read_csv(players_csv, keep_default_na=False)
+    ml_artifacts["player_photos"] = _load_player_photos()
     ml_artifacts["matches_df"] = pd.read_csv(matches_csv)
     logger.info("Loaded cleaned_players.csv (%s) & cleaned_matches.csv (%s)", ml_artifacts["players_df"].shape, ml_artifacts["matches_df"].shape)
 
@@ -443,7 +457,11 @@ async def get_all_players() -> List[Dict[str, Any]]:
     df = ml_artifacts.get("players_df")
     if df is None:
         raise HTTPException(status_code=500, detail="Player dataset not loaded")
-    return df.to_dict(orient="records")
+    photos = ml_artifacts.get("player_photos") or {}
+    records = df.to_dict(orient="records")
+    for r in records:
+        r["photo"] = photos.get(int(r["player_id"])) if r.get("player_id") not in (None, "") else None
+    return records
 
 
 @app.get("/api/v1/clubs")
