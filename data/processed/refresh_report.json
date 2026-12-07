@@ -1,0 +1,103 @@
+{
+  "refreshed_at": "2026-12-07T18:28:51+00:00",
+  "dry_run": false,
+  "status": "updated",
+  "data": {
+    "matches": {
+      "before": {
+        "rows": 2780,
+        "latest_match": "2026-11-29",
+        "seasons": [
+          "1920",
+          "2021",
+          "2122",
+          "2223",
+          "2324",
+          "2425",
+          "2526",
+          "2627"
+        ]
+      },
+      "after": {
+        "rows": 2790,
+        "latest_match": "2026-12-03",
+        "seasons": [
+          "1920",
+          "2021",
+          "2122",
+          "2223",
+          "2324",
+          "2425",
+          "2526",
+          "2627"
+        ]
+      }
+    },
+    "players": {
+      "before": {
+        "rows": {
+          "games": 2660,
+          "appearances": 77091,
+          "players": 1473,
+          "valuations": 34320
+        },
+        "latest_appearance": "2026-05-24"
+      },
+      "after": {
+        "rows": {
+          "games": 2660,
+          "appearances": 77091,
+          "players": 1473,
+          "valuations": 34320
+        },
+        "latest_appearance": "2026-05-24"
+      }
+    },
+    "changed_files": [
+      "real_pl_matches.csv"
+    ]
+  },
+  "problems": [],
+  "models": {
+    "match": {
+      "test_period": "2025-08-15 to 2026-12-03",
+      "test_matches": 496,
+      "test_accuracy": 0.4597,
+      "test_log_loss": 1.032,
+      "market_log_loss": 1.0104,
+      "market_accuracy_pct": 49.6
+    },
+    "transfer": {
+      "test_seasons": "2024/25-2025/26",
+      "test_mae": 10.275,
+      "test_r2": 0.466,
+      "baseline_test_mae": 15.838
+    },
+    "scouting": {
+      "test_season": "2025/26",
+      "silhouette_score": 0.3408,
+      "n_clusters": 4
+    }
+  },
+  "previous_models": {
+    "match": {
+      "test_period": "2025-08-15 to 2026-11-29",
+      "test_matches": 486,
+      "test_accuracy": 0.4691,
+      "test_log_loss": 1.0334,
+      "market_log_loss": 1.0125,
+      "market_accuracy_pct": 49.4
+    },
+    "transfer": {
+      "test_seasons": "2024/25-2025/26",
+      "test_mae": 10.275,
+      "test_r2": 0.466,
+      "baseline_test_mae": 15.838
+    },
+    "scouting": {
+      "test_season": "2025/26",
+      "silhouette_score": 0.3408,
+      "n_clusters": 4
+    }
+  }
+}
