@@ -55,6 +55,11 @@ jobs:
           FORCE_RETRAIN: ${{ inputs.force_retrain && '--force-retrain' || '' }}
         run: python -m models.weekly_refresh $DRY_RUN $FORCE_RETRAIN --summary-file "$GITHUB_STEP_SUMMARY"
 
+      - name: Rebuild opposition profiles for the other leagues
+        # Its own step: a source or ESPN outage keeps last week's file and must not block the refresh.
+        continue-on-error: true
+        run: python -m data_ingestion.fetch_world_opposition
+
       - name: Run the full test suite against the refreshed data
         run: python -m pytest tests/ -q
 
@@ -70,6 +75,7 @@ jobs:
             data/processed/cleaned_players.csv
             data/processed/player_match_logs.json
             data/processed/opposition_conceded.json
+            data/processed/opposition_leagues.json
             data/processed/refresh_report.json
             models/saved/match_predictor_real.joblib
             models/saved/transfer_predictor.joblib

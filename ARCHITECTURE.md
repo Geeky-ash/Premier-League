@@ -227,15 +227,16 @@ flowchart TD
 
 ### 10. `/opposition` — Opposition Analysis (how a club concedes)
 * **Target Audience**: Coaches and analysts preparing for an opponent, fantasy managers choosing attackers, bettors and fans.
-* **Layout Structure**: Club selector (shareable as `?club=`), a collapsible "What this page is for", this season's live numbers, then the latest completed season in depth.
+* **Layout Structure**: League and club selectors (shareable as `?league=ES1&club=Barcelona`; a bare `?club=` finds the club's league), a collapsible "What this page is for", this season's live numbers, then the latest completed season in depth.
 * **UI Components**:
-  - **This season so far** (ESPN via `/api/v1/teams/{slug}`): league position, league goals conceded per game, clean sheets, shots conceded, last six results, and the next league match with an "Analyse <opponent>" shortcut.
-  - **Full season** (transfermarkt-datasets + football-data.co.uk): goals conceded with league rank and average, clean sheets, shots/corners conceded, defensive rating, home vs away split, and a plain-language summary of weak spots and strengths.
-  - Pitch of attacking roles coloured against the league average for each role (red: 25%+ more goals + assists conceded than average; green: 25%+ fewer), with a detail panel (club vs league average, rank of 20) and a ranked list. Goals not credited to a role (own goals, goalkeepers, unknown positions) are shown separately so the totals reconcile.
+  - **Leagues**: the Premier League plus 30 more domestic leagues (LaLiga, Bundesliga, Serie A, Ligue 1, the rest of Europe, Brasileirão, Argentina, Liga MX, MLS, Saudi Pro League, J1, K League 1, A-League), grouped by region. Every club is ranked within its own league ("ranked 4th of 18").
+  - **This season so far** (ESPN via `/api/v1/teams/{slug}`): league position, league goals conceded per game, clean sheets, shots conceded, last six results, and the next league match with an "Analyse <opponent>" shortcut (matched within the league by ESPN team id). Eight leagues ESPN doesn't cover (Switzerland, Poland, Czechia, Croatia, Serbia, Romania, Ukraine, South Korea) say so instead.
+  - **Full season** (transfermarkt-datasets, plus football-data.co.uk for Premier League shots): goals conceded with league rank and average, clean sheets, shots/corners conceded (Premier League only), defensive rating, home vs away split, and a plain-language summary of weak spots and strengths.
+  - Pitch of attacking roles coloured against the league average for each role (red: 25%+ more goals + assists conceded than average; green: 25%+ fewer), with a detail panel (club vs league average, rank within the league) and a ranked list. Goals not credited to a role (own goals, goalkeepers, unknown positions) are shown separately so the totals reconcile.
   - Goals conceded by the opponent's formation, with small samples (under 3 matches) greyed out.
   - "Who hurt them most": the opposing players with the most goals against the club, with photos.
   - Match-by-match goals conceded chart (home/away, clean sheets).
-* **Data Flow**: Fetches `/api/v1/opposition-against?club=` (built by `build_opposition_profiles` in `data_ingestion/real_player_features.py`) and `/api/v1/teams/{slug}`.
+* **Data Flow**: Fetches `/api/v1/opposition/leagues` (the picker), `/api/v1/opposition-against?league=&club=` and `/api/v1/teams/{slug}`. Profiles are built by `build_opposition_profiles` in `data_ingestion/real_player_features.py`: for the Premier League by `clean_pipeline` (`opposition_conceded.json`), for the other leagues by `data_ingestion/fetch_world_opposition.py` (`opposition_leagues.json`, rebuilt weekly). That builder takes each league's latest season with at least 80% of a full season's matches, credits goals and assists from goal events (own goals reported separately), and matches Transfermarkt's legal club names to ESPN's names and team ids using that season's ESPN standings, so the live section links by id (`espn-83-barcelona`) rather than by name search.
 
 ---
 
@@ -345,7 +346,8 @@ flowchart LR
 | `POST` | `/api/v1/predict/scout-twin` | `ScoutTwinRequest` (`player_name`, `min_minutes = 450`, `limit = 5`) | `ScoutTwinResponse` (`player`, `archetype`, `twins: List[TwinPlayer]`) |
 | `GET` | `/api/v1/fixtures` | `gameweek: int = None`, `limit: int = 10` | `FixturesResponse` (Upcoming match pairings, referees, kickoff times) |
 | `GET` | `/api/v1/players/stats/filtered` | `position: str`, `club: str`, `min_minutes: int` | Filtered list of player radar vectors |
-| `GET` | `/api/v1/opposition-against` | `team: str = None` | Positional conceded statistics and box entries against |
+| `GET` | `/api/v1/opposition/leagues` | – | Leagues with opposition profiles (`code`, `name`, `country`, `season`, `matches`, `has_shots`, `clubs: [{name, espn_slug}]`), Premier League first |
+| `GET` | `/api/v1/opposition-against` | `club: str = None`, `league: str = "GB1"` | One club's defensive profile (with `league: {code, name, country, clubs, has_shots}`), or every club in the league |
 | `GET` | `/api/v1/h2h/{home}/{away}` | Path params: `home_team`, `away_team` | `H2HResponse` (Historical wins, draws, recent encounters, xG averages) |
 | `GET` | `/api/v1/leaderboards` | `category` (`goals`, `assists`, `goal_contributions`, `goals_per90`, `assists_per90`, `contributions_per90`, …), `league` (`all-europe`, `all-americas`, `all-asia`, `all`, a league slug, or empty for the detailed PL dataset), `limit` | `LeaderboardsResponse` (players with photo, minutes and rates; `seasons`, `min_minutes_per90`, `minutes_loading`) |
 | `GET` | `/api/v1/leaderboards/leagues` | None | Combined views and the 21 competitions, each with `group` (europe / americas / asia) |

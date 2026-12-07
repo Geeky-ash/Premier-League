@@ -367,10 +367,29 @@ export interface ScorerAgainst {
   photo?: string | null;
 }
 
+export interface OppositionLeagueClub {
+  name: string;
+  /** Slug for the live ESPN team page; null when ESPN doesn't cover the league. */
+  espn_slug: string | null;
+}
+
+export interface OppositionLeague {
+  /** Transfermarkt competition code: GB1, ES1, L1... */
+  code: string;
+  name: string;
+  country: string;
+  season: string;
+  matches: number;
+  /** Shots and corners conceded are only available for the Premier League. */
+  has_shots: boolean;
+  clubs: OppositionLeagueClub[];
+}
+
 export interface OppositionConcededTeam {
   club: string;
   season: string;
   matches: number;
+  league?: { code: string; name: string; country: string; clubs: number; has_shots: boolean };
   goals_conceded_per_game: number;
   goals_conceded_total?: number;
   /** 1 = fewest goals conceded in the league. */
@@ -565,8 +584,15 @@ export async function fetchOppositionAgainst(club?: string): Promise<Record<stri
 }
 
 /** One club's opposition profile; throws ApiError (404 when the club wasn't in that season). */
-export async function fetchOppositionClub(club: string): Promise<OppositionConcededTeam> {
-  const res = await fetch(`${API_BASE}/opposition-against?club=${encodeURIComponent(club)}`, { cache: "no-store" });
+export async function fetchOppositionLeagues(): Promise<OppositionLeague[]> {
+  const res = await fetch(`${API_BASE}/opposition/leagues`, { cache: "no-store" });
+  if (!res.ok) throw await apiError(res, "Could not load the list of leagues");
+  return res.json();
+}
+
+export async function fetchOppositionClub(club: string, league: string = "GB1"): Promise<OppositionConcededTeam> {
+  const params = new URLSearchParams({ club, league });
+  const res = await fetch(`${API_BASE}/opposition-against?${params}`, { cache: "no-store" });
   if (!res.ok) throw await apiError(res, "Could not load this club's defensive profile");
   return res.json();
 }

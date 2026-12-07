@@ -929,8 +929,15 @@ def fetch_espn_athlete_profile(athlete_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _resolve_espn_team(slug: str) -> Optional[Dict[str, str]]:
-    """Resolves a club slug (e.g. chelsea, real-madrid, manchester-city) to ESPN team ID & league code."""
+    """Resolves a club slug (e.g. chelsea, real-madrid, manchester-city) to ESPN team ID & league code.
+
+    'espn-83-barcelona' carries ESPN's team id and is resolved without a name search, for clubs
+    whose names are ambiguous ("Sport", "Al Ahli"). The league is then worked out by the caller.
+    """
     clean = (slug or "").strip().lower()
+    by_id = re.match(r"^espn-(\d+)(?:-(.*))?$", clean)
+    if by_id:
+        return {"id": by_id.group(1), "name": (by_id.group(2) or "").replace("-", " ").title(), "league": "all"}
     cache_key = f"team_resolve:{clean}"
     cached = _cache_get(cache_key)
     if cached is not None:

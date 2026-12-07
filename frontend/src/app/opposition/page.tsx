@@ -1,14 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { Compass, Layers, Info, Target, Home, Plane, ShieldCheck, Swords, CalendarDays, Radio, ChevronDown } from "lucide-react";
+import { Compass, Layers, Info, Target, Home, Plane, ShieldCheck, Swords, CalendarDays, Radio, ChevronDown, Globe2 } from "lucide-react";
 import {
-  fetchClubs,
   fetchOppositionClub,
+  fetchOppositionLeagues,
   fetchTeamProfile,
   OppositionConcededTeam,
+  OppositionLeague,
+  OppositionLeagueClub,
   PositionalConcededStat,
   TeamProfileResponse,
 } from "@/lib/api";
@@ -17,8 +18,20 @@ import { Crest, ErrorState, LoadingState, RESULT_STYLE, kickoff, shortDate, useL
 import PlayerPhoto from "@/components/PlayerPhoto";
 
 const POSITIONS = ["ST", "LW", "RW", "CAM", "CM", "LB", "RB", "CB"] as const;
+const PREMIER_LEAGUE = "GB1";
 const DEFAULT_CLUB = "Arsenal";
 const SMALL_SAMPLE = 3;
+
+// League picker groups (Transfermarkt competition codes).
+const REGIONS: { label: string; codes: string[] }[] = [
+  { label: "Europe: big five", codes: ["GB1", "ES1", "L1", "IT1", "FR1"] },
+  {
+    label: "Rest of Europe",
+    codes: ["NL1", "PO1", "SC1", "BE1", "TR1", "A1", "C1", "DK1", "GR1", "NO1", "SE1", "PL1", "TS1", "KR1", "SER1", "RO1", "UKR1", "RU1"],
+  },
+  { label: "Americas", codes: ["BRA1", "ARG1", "MEX1", "MLS1"] },
+  { label: "Asia and Oceania", codes: ["SA1", "JAP1", "RSK1", "AUS1"] },
+];
 
 const ROLE_LABELS: Record<string, string> = {
   ST: "Striker",
@@ -69,51 +82,132 @@ function ordinal(n: number): string {
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 }
 
-function espnSlug(club: string): string {
-  return club.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+function slugify(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
-/** Finds our club name for an ESPN team ("AFC Bournemouth" → "Bournemouth", "Brighton & Hove Albion" → "Brighton"). */
-function matchClub(clubs: string[], espnName: string, espnTeamSlug: string): string | undefined {
-  const key = (x: string) => espnSlug(x).replace(/(^|-)(afc|fc)(-|$)/g, "$1").replace(/^-|-$/g, "");
-  const target = key(espnTeamSlug || espnName);
-  return (
-    clubs.find((c) => key(c) === target) ||
-    clubs.find((c) => target.startsWith(key(c) + "-") || key(c).startsWith(target + "-"))
-  );
+/** ESPN team id from an 'espn-83-barcelona' slug or an ESPN crest URL ('.../500/83.png'). */
+function espnId(text?: string | null): string | undefined {
+  return text?.match(/^espn-(\d+)-/)?.[1] || text?.match(/teamlogos\/soccer\/\d+\/(\d+)\.png/)?.[1];
 }
 
-function readClubFromUrl(): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get("club");
+/** Premier League crests come from the PL site, other clubs' from ESPN; null shows initials. */
+function crestFor(league: string, club: string, entry?: OppositionLeagueClub): string | null {
+  if (league === PREMIER_LEAGUE) return getClubCrest(club);
+  const id = espnId(entry?.espn_slug);
+  return id ? `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png` : null;
 }
+
+/** Our club for an ESPN team: by ESPN id first, then by name ("AFC Bournemouth" → "Bournemouth"). */
+function matchClub(clubs: OppositionLeagueClub[], espnName: string, espnTeamSlug: string, logo?: string): string | undefined {
+  const id = espnId(logo);
+  const byId = id ? clubs.find((c) => espnId(c.espn_slug) === id) : undefined;
+  if (byId) return byId.name;
+  const key = (x: string) => slugify(x).replace(/(^|-)(afc|fc)(-|$)/g, "$1").replace(/^-|-$/g, "");
+  for (const target of [key(espnName), key(espnTeamSlug)].filter(Boolean)) {
+    const hit =
+      clubs.find((c) => key(c.name) === target) ||
+      clubs.find((c) => target.startsWith(key(c.name) + "-") || key(c.name).startsWith(target + "-"));
+    if (hit) return hit.name;
+  }
+  return undefined;
+}
+
+/** "strikers, left-backs and centre-backs" */
+function roleList(roles: string[]): string {
+  const names = roles.map((r) => ROLE_LABELS[r].toLowerCase() + "s");
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function readFromUrl(): { league: string | null; club: string | null } {
+  if (typeof window === "undefined") return { league: null, club: null };
+  const params = new URLSearchParams(window.location.search);
+  return { league: params.get("league"), club: params.get("club") };
+}
+
+/** Where the URL points: its league and club if both exist, the club's league if only the club does. */
+function resolveSelection(leagues: OppositionLeague[], league: string | null, club: string | null) {
+  const wanted = (league || "").toUpperCase();
+  const inLeague = (lg: OppositionLeague, name: string) => lg.clubs.find((c) => slugify(c.name) === slugify(name))?.name;
+  const named = leagues.find((lg) => lg.code === wanted);
+  if (named && club && inLeague(named, club)) return { league: named.code, club: inLeague(named, club)! };
+  if (club && !named) {
+    for (const lg of leagues) {
+      const hit = inLeague(lg, club);
+      if (hit) return { league: lg.code, club: hit };
+    }
+  }
+  const fallback = named || leagues.find((lg) => lg.code === PREMIER_LEAGUE) || leagues[0];
+  const first = fallback.code === PREMIER_LEAGUE && inLeague(fallback, DEFAULT_CLUB) ? DEFAULT_CLUB : fallback.clubs[0]?.name;
+  return { league: fallback.code, club: first || "" };
+}
+
+const loadProfile = (key: string) => {
+  const [league, club] = key.split("::");
+  return fetchOppositionClub(club, league);
+};
 
 export default function OppositionAnalysisPage() {
-  const [clubs, setClubs] = useState<string[]>([]);
+  const [leagues, setLeagues] = useState<OppositionLeague[]>([]);
+  const [leagueCode, setLeagueCode] = useState<string>("");
   const [club, setClub] = useState<string>("");
   const [highlightedPos, setHighlightedPos] = useState<string | null>(null);
 
   useEffect(() => {
-    setClub(readClubFromUrl() || DEFAULT_CLUB);
-    fetchClubs()
-      .then(setClubs)
-      .catch(() => setClubs([]));
+    const fromUrl = readFromUrl();
+    fetchOppositionLeagues()
+      .then((list) => {
+        setLeagues(list);
+        const sel = resolveSelection(list, fromUrl.league, fromUrl.club);
+        setLeagueCode(sel.league);
+        setClub(sel.club);
+      })
+      .catch(() => {
+        // Without the index, still show the requested (or default) Premier League club.
+        setLeagueCode((fromUrl.league || PREMIER_LEAGUE).toUpperCase());
+        setClub(fromUrl.club || DEFAULT_CLUB);
+      });
   }, []);
 
-  const chooseClub = useCallback((next: string) => {
-    setClub(next);
+  const league = leagues.find((lg) => lg.code === leagueCode);
+  const clubs = useMemo(() => league?.clubs ?? [], [league]);
+  const clubNames = useMemo(() => clubs.map((c) => c.name), [clubs]);
+  const entry = clubs.find((c) => c.name === club);
+
+  const select = useCallback((nextLeague: string, nextClub: string) => {
+    setLeagueCode(nextLeague);
+    setClub(nextClub);
     setHighlightedPos(null);
     const url = new URL(window.location.href);
-    url.searchParams.set("club", next);
+    url.searchParams.set("league", nextLeague);
+    url.searchParams.set("club", nextClub);
     window.history.replaceState(null, "", url.toString());
   }, []);
+  const chooseClub = useCallback((next: string) => select(leagueCode, next), [select, leagueCode]);
+  const chooseLeague = (code: string) => {
+    const next = leagues.find((lg) => lg.code === code);
+    if (next) select(code, code === PREMIER_LEAGUE ? DEFAULT_CLUB : next.clubs[0]?.name || "");
+  };
 
-  const { data: team, error, loading, retry } = useLiveData<OppositionConcededTeam>(club, fetchOppositionClub);
+  const { data: team, error, loading, retry } = useLiveData<OppositionConcededTeam>(
+    leagueCode && club ? `${leagueCode}::${club}` : "",
+    loadProfile
+  );
+  const leagueName = league?.name || team?.league?.name || "Premier League";
+  const crest = club ? crestFor(leagueCode, club, entry) : null;
+  const grouped = REGIONS.map((r) => ({ ...r, leagues: r.codes.map((c) => leagues.find((lg) => lg.code === c)).filter(Boolean) as OppositionLeague[] }));
+  const ungrouped = leagues.filter((lg) => !REGIONS.some((r) => r.codes.includes(lg.code)));
 
   return (
     <div className="space-y-8 animate-fade-in font-body text-cohere-ink">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-cohere-coral">
             <Compass size={14} /> Opposition analysis
@@ -123,32 +217,71 @@ export default function OppositionAnalysisPage() {
           </h1>
           <p className="text-sm text-cohere-body-muted mt-1 max-w-2xl">
             Scout an opponent&apos;s defence before you face them: who scores against them, which shapes hurt them, and
-            how they defend at home and away. Every number is from recorded matches.
+            how they defend at home and away. {leagues.length > 1 ? `${leagues.length} leagues covered. ` : ""}Every number is
+            from recorded matches.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 bg-white p-2.5 rounded-lg border border-cohere-hairline shrink-0 shadow-sm">
-          <div className="w-10 h-10 rounded-sm bg-cohere-soft-stone border border-cohere-hairline p-1 flex items-center justify-center">
-            {club && <Image src={getClubCrest(club)} alt="" width={30} height={30} unoptimized />}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-white p-2.5 rounded-lg border border-cohere-hairline shrink-0 shadow-sm">
+          <div className="flex items-center gap-2 sm:pr-3 sm:border-r border-cohere-hairline">
+            <Globe2 size={18} className="text-cohere-slate shrink-0" />
+            <div>
+              <label htmlFor="league-select" className="text-[10px] font-mono font-bold text-cohere-muted uppercase block">
+                League
+              </label>
+              <div className="relative">
+                <select
+                  id="league-select"
+                  value={leagueCode}
+                  onChange={(e) => chooseLeague(e.target.value)}
+                  disabled={leagues.length === 0}
+                  className="appearance-none bg-transparent text-sm font-bold text-cohere-primary cursor-pointer focus:outline-none pr-5 max-w-[15rem]"
+                >
+                  {leagues.length === 0 && <option value={leagueCode}>{leagueName}</option>}
+                  {grouped.map((g) =>
+                    g.leagues.length ? (
+                      <optgroup key={g.label} label={g.label}>
+                        {g.leagues.map((lg) => (
+                          <option key={lg.code} value={lg.code}>
+                            {lg.name} ({lg.country})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null
+                  )}
+                  {ungrouped.map((lg) => (
+                    <option key={lg.code} value={lg.code}>
+                      {lg.name} ({lg.country})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} className="absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none text-cohere-slate" />
+              </div>
+            </div>
           </div>
-          <div>
-            <label htmlFor="club-select" className="text-[10px] font-mono font-bold text-cohere-muted uppercase block">
-              Analyse club
-            </label>
-            <div className="relative">
-              <select
-                id="club-select"
-                value={club}
-                onChange={(e) => chooseClub(e.target.value)}
-                className="appearance-none bg-transparent text-sm font-bold text-cohere-primary cursor-pointer focus:outline-none pr-5"
-              >
-                {(clubs.length ? clubs : club ? [club] : []).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} className="absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none text-cohere-slate" />
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-sm bg-cohere-soft-stone border border-cohere-hairline p-1 flex items-center justify-center shrink-0">
+              {club && <Crest src={crest} name={club} size={30} />}
+            </div>
+            <div>
+              <label htmlFor="club-select" className="text-[10px] font-mono font-bold text-cohere-muted uppercase block">
+                Analyse club{clubs.length ? ` (${clubs.length})` : ""}
+              </label>
+              <div className="relative">
+                <select
+                  id="club-select"
+                  value={club}
+                  onChange={(e) => chooseClub(e.target.value)}
+                  className="appearance-none bg-transparent text-sm font-bold text-cohere-primary cursor-pointer focus:outline-none pr-5 max-w-[15rem]"
+                >
+                  {(clubNames.length ? clubNames : club ? [club] : []).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={14} className="absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none text-cohere-slate" />
+              </div>
             </div>
           </div>
         </div>
@@ -156,20 +289,36 @@ export default function OppositionAnalysisPage() {
 
       <HowToUse />
 
-      {club && <LiveSeason club={club} clubs={clubs} onAnalyse={chooseClub} />}
+      {club && leagueCode && (
+        <LiveSeason
+          key={`${leagueCode}::${club}`}
+          club={club}
+          slug={league ? entry?.espn_slug ?? null : leagueCode === PREMIER_LEAGUE ? slugify(club) : null}
+          leagueName={leagueName}
+          clubs={clubs}
+          onAnalyse={chooseClub}
+        />
+      )}
 
       {loading && !team ? (
-        <LoadingState text={`Loading ${club}'s defensive profile…`} />
+        <LoadingState text={`Loading ${club || "the club"}'s defensive profile…`} />
       ) : error ? (
         <ErrorState
           error={error}
           notFoundTitle={`No full-season profile for ${club}`}
-          notFoundHint="This club wasn't in the Premier League in the latest completed season. Pick another club."
+          notFoundHint={`This club isn't in the latest ${leagueName} season in the source data. Pick another club.`}
           failTitle="Couldn't load this club's profile"
           onRetry={retry}
         />
       ) : team ? (
-        <SeasonProfile team={team} highlightedPos={highlightedPos} setHighlightedPos={setHighlightedPos} clubs={clubs} onAnalyse={chooseClub} />
+        <SeasonProfile
+          team={team}
+          leagueName={leagueName}
+          highlightedPos={highlightedPos}
+          setHighlightedPos={setHighlightedPos}
+          clubs={clubNames}
+          onAnalyse={chooseClub}
+        />
       ) : null}
     </div>
   );
@@ -199,6 +348,10 @@ function HowToUse() {
           how often it keeps a clean sheet, and which formations have caused it problems.
         </li>
         <li>
+          Pick any of the covered leagues, from the Premier League and LaLiga to the Brasileirão, MLS and the J1 League.
+          Each club is compared with the other clubs in its own league.
+        </li>
+        <li>
           Positions are compared with the league average for that role. Red means at least 25% more goals + assists
           conceded than average (a weak spot), green at least 25% fewer (a strength).
         </li>
@@ -209,8 +362,21 @@ function HowToUse() {
 
 /* ── This season, live from ESPN ── */
 
-function LiveSeason({ club, clubs, onAnalyse }: { club: string; clubs: string[]; onAnalyse: (c: string) => void }) {
-  const { data, error, loading, retry } = useLiveData<TeamProfileResponse>(espnSlug(club), fetchTeamProfile);
+function LiveSeason({
+  club,
+  slug,
+  leagueName,
+  clubs,
+  onAnalyse,
+}: {
+  club: string;
+  /** ESPN team-page slug; null when ESPN doesn't cover this league. */
+  slug: string | null;
+  leagueName: string;
+  clubs: OppositionLeagueClub[];
+  onAnalyse: (c: string) => void;
+}) {
+  const { data, error, loading, retry } = useLiveData<TeamProfileResponse>(slug || "", fetchTeamProfile);
 
   const league = data?.team.league;
   const leagueResults = useMemo(
@@ -225,7 +391,9 @@ function LiveSeason({ club, clubs, onAnalyse }: { club: string; clubs: string[];
     ? withShots.reduce((sum, r) => sum + (r.stats?.shots_conceded ?? 0), 0) / withShots.length
     : null;
   const lastSix = leagueResults.slice(0, 6).reverse();
-  const nextOpponent = nextLeague ? matchClub(clubs, nextLeague.opponent.name, nextLeague.opponent.slug) : undefined;
+  const nextOpponent = nextLeague
+    ? matchClub(clubs, nextLeague.opponent.name, nextLeague.opponent.slug, nextLeague.opponent.logo)
+    : undefined;
 
   return (
     <section className="cohere-card-white p-5 space-y-4" aria-labelledby="live-heading">
@@ -233,10 +401,15 @@ function LiveSeason({ club, clubs, onAnalyse }: { club: string; clubs: string[];
         <h2 id="live-heading" className="text-xs font-mono font-bold text-cohere-primary uppercase tracking-wider flex items-center gap-1.5">
           <Radio size={14} className="text-cohere-coral" /> This season so far {league ? `· ${league.name}` : ""}
         </h2>
-        <span className="text-[11px] font-mono text-cohere-slate">Live from ESPN</span>
+        {slug && <span className="text-[11px] font-mono text-cohere-slate">Live from ESPN</span>}
       </div>
 
-      {loading && !data ? (
+      {!slug ? (
+        <p className="text-sm text-cohere-slate">
+          Live results aren&apos;t available for the {leagueName}: ESPN doesn&apos;t cover it. The full-season profile below
+          is still complete.
+        </p>
+      ) : loading && !data ? (
         <p className="text-sm text-cohere-slate">Loading this season&apos;s results…</p>
       ) : error || !data ? (
         <p className="text-sm text-cohere-slate">
@@ -324,12 +497,14 @@ function Stat({ label, value, hint, accent }: { label: string; value: string; hi
 
 function SeasonProfile({
   team,
+  leagueName,
   highlightedPos,
   setHighlightedPos,
   clubs,
   onAnalyse,
 }: {
   team: OppositionConcededTeam;
+  leagueName: string;
   highlightedPos: string | null;
   setHighlightedPos: (p: string | null) => void;
   clubs: string[];
@@ -338,15 +513,17 @@ function SeasonProfile({
   const roles = [...POSITIONS].sort((a, b) => involvement(team.positions[b]) - involvement(team.positions[a]));
   const weakest = roles.filter((r) => exposure(team.positions[r]) === "weak");
   const strongest = [...roles].reverse().filter((r) => exposure(team.positions[r]) === "strong");
+  const middling = roles.filter((r) => exposure(team.positions[r]) === "average");
   const current = highlightedPos ? team.positions[highlightedPos] : null;
   const leagueAvg = team.league_goals_conceded_per_game;
+  const clubCount = team.league?.clubs ?? 20;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-cohere-hairline pb-2">
         <h2 className="text-lg font-display font-medium text-cohere-primary">Full season {team.season}</h2>
         <span className="text-[11px] font-mono text-cohere-slate">
-          Latest completed Premier League season in the source data · {team.matches} matches
+          Latest {team.league?.name || leagueName} season in the source data · {team.matches} matches
         </span>
       </div>
 
@@ -355,7 +532,7 @@ function SeasonProfile({
         <Kpi
           label="Goals conceded"
           value={`${team.goals_conceded_per_game} / game`}
-          hint={`${team.goals_conceded_total ?? "–"} in total${team.goals_conceded_rank ? ` · ranked ${ordinal(team.goals_conceded_rank)} of 20 (1st = fewest)` : ""}${
+          hint={`${team.goals_conceded_total ?? "–"} in total${team.goals_conceded_rank ? ` · ranked ${ordinal(team.goals_conceded_rank)} of ${clubCount} (1st = fewest)` : ""}${
             leagueAvg ? ` · league average ${leagueAvg}` : ""
           }`}
           accent={leagueAvg && team.goals_conceded_per_game <= leagueAvg ? "text-cohere-deep-green" : "text-cohere-coral"}
@@ -371,6 +548,8 @@ function SeasonProfile({
           hint={
             team.shots_on_target_conceded_per_game != null
               ? `${team.shots_on_target_conceded_per_game} on target · ${team.corners_conceded_per_game} corners per game`
+              : team.league && !team.league.has_shots
+              ? "Only recorded for Premier League clubs"
               : "Not available for this club"
           }
         />
@@ -405,19 +584,14 @@ function SeasonProfile({
         <ShieldCheck size={18} className="text-cohere-deep-green shrink-0 mt-0.5" />
         <p>
           {weakest.length
-            ? `Weak spots: ${weakest.map((r) => ROLE_LABELS[r].toLowerCase() + "s").join(", ")} (well above the league average for goals + assists conceded). `
+            ? `Weak spots: ${roleList(weakest)} (well above the league average for goals + assists conceded). `
             : "No position stands out as a weak spot: every role is within 25% of the league average or better. "}
           {strongest.length >= 4
             ? `Well below the league average against ${strongest.length} of ${POSITIONS.length} positions${
-                strongest.length < POSITIONS.length
-                  ? `; closest to average against ${roles
-                      .filter((r) => !strongest.includes(r))
-                      .map((r) => ROLE_LABELS[r].toLowerCase() + "s")
-                      .join(" and ")}`
-                  : ""
+                middling.length ? `; about average against ${roleList(middling)}` : ""
               }.`
             : strongest.length
-            ? `Strongest against ${strongest.map((r) => ROLE_LABELS[r].toLowerCase() + "s").join(" and ")}.`
+            ? `Strongest against ${roleList(strongest)}.`
             : ""}
           {team.home && team.away && Math.abs(team.home.goals_conceded_per_game - team.away.goals_conceded_per_game) >= 0.3
             ? ` They concede noticeably more ${team.away.goals_conceded_per_game > team.home.goals_conceded_per_game ? "away" : "at home"} (${team.home.goals_conceded_per_game} home vs ${team.away.goals_conceded_per_game} away).`
@@ -510,7 +684,7 @@ function SeasonProfile({
               )}
             </div>
             {current && highlightedPos ? (
-              <RoleDetail role={highlightedPos} stat={current} />
+              <RoleDetail role={highlightedPos} stat={current} clubCount={clubCount} />
             ) : (
               <p className="py-8 text-center text-xs text-cohere-muted">
                 Click a position on the pitch or in the list to compare it with the league.
@@ -576,7 +750,7 @@ function Kpi({ label, value, hint, accent }: { label: string; value: string; hin
   );
 }
 
-function RoleDetail({ role, stat }: { role: string; stat: PositionalConcededStat }) {
+function RoleDetail({ role, stat, clubCount }: { role: string; stat: PositionalConcededStat; clubCount: number }) {
   const total = involvement(stat);
   const avg = stat.league_average_per_game ?? null;
   const max = Math.max(total, avg ?? 0, 0.01);
@@ -613,7 +787,7 @@ function RoleDetail({ role, stat }: { role: string; stat: PositionalConcededStat
             {diff === null || diff === 0
               ? "Exactly the league average."
               : `${Math.abs(diff)}% ${diff > 0 ? "more" : "fewer"} than the average club conceded to ${ROLE_LABELS[role].toLowerCase()}s`}
-            {stat.league_rank ? ` · ranked ${ordinal(stat.league_rank)} of 20 (1st = fewest).` : "."}
+            {stat.league_rank ? ` · ranked ${ordinal(stat.league_rank)} of ${clubCount} (1st = fewest).` : "."}
           </p>
         </div>
       )}

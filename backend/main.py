@@ -175,6 +175,14 @@ async def lifespan(app: FastAPI):
     else:
         ml_artifacts["opposition_conceded"] = {}
 
+    # Every other domestic league (data_ingestion.fetch_world_opposition)
+    leagues_path = PROCESSED_DIR / "opposition_leagues.json"
+    if leagues_path.exists():
+        with open(leagues_path, "r", encoding="utf-8") as f:
+            ml_artifacts["opposition_leagues"] = json.load(f)
+    else:
+        ml_artifacts["opposition_leagues"] = {}
+
     # Real Premier League results (football-data.co.uk) used for head-to-head records
     try:
         from data_ingestion.fetch_real_matches import RAW_REAL_PATH
@@ -424,6 +432,7 @@ DATA_PROVENANCE: Dict[str, str] = {
     "players_transfer_values_scouting": "real: transfermarkt-datasets (CC0) Premier League 2019/20-2025/26 appearances and market values",
     "leaderboards_match_logs": "real: transfermarkt-datasets (CC0) 2025/26 per-match appearances",
     "opposition_conceded": "real: transfermarkt-datasets (CC0) goals/assists by position and formation; football-data.co.uk shots and corners",
+    "opposition_other_leagues": "real: transfermarkt-datasets (CC0) goal events and formations for 30 more domestic leagues; club names from ESPN",
     "tactical_substitution_simulation": "heuristic: fatigue formula, independent of the players chosen",
     "league_team_player_profiles": "live: ESPN (standings, fixtures, results, leaders, squads, player bios and match logs)",
 }
@@ -1336,33 +1345,48 @@ async def get_filtered_player_stats(
 # =====================================================================
 # Feature Suite 3: Opposition / Against Stats Engine
 # =====================================================================
+@app.get("/api/v1/opposition/leagues")
+async def get_opposition_leagues():
+    """Leagues with opposition profiles and their clubs, Premier League first."""
+    from backend.services.opposition_leagues import league_index
+
+    return league_index(ml_artifacts.get("opposition_conceded", {}), ml_artifacts.get("opposition_leagues", {}))
+
+
 @app.get("/api/v1/opposition-against")
-async def get_opposition_against_stats(club: Optional[str] = Query(None, description="Optional club name")):
-    """What each club conceded in the latest real season: goals/assists by scorer position,
-    goals by opponent formation, and shots/corners conceded per game."""
-    opp_data = ml_artifacts.get("opposition_conceded", {})
-    if not opp_data:
-        raise HTTPException(
-            status_code=503,
-            detail="Opposition profiles not built. Run `python -m data_ingestion.clean_pipeline`.",
-        )
+async def get_opposition_against_stats(
+    club: Optional[str] = Query(None, description="Optional club name"),
+    league: str = Query("GB1", description="Transfermarkt league code, e.g. GB1, ES1, L1 (see /api/v1/opposition/leagues)"),
+):
+    """What each club conceded in its league's latest real season: goals/assists by scorer position,
+    goals by opponent formation, home/away splits and the players who scored most against it.
+    Premier League profiles also carry shots and corners conceded."""
+    from backend.services.opposition_leagues import PREMIER_LEAGUE, find_club, find_league, league_summary
 
-    if club:
-        from data_ingestion.fetch_real_matches import canonical_real_team
+    pl_data = ml_artifacts.get("opposition_conceded", {})
+    block = find_league(pl_data, ml_artifacts.get("opposition_leagues", {}), league)
+    if block is None:
+        if league.strip().upper() == PREMIER_LEAGUE:
+            raise HTTPException(
+                status_code=503,
+                detail="Opposition profiles not built. Run `python -m data_ingestion.clean_pipeline`.",
+            )
+        raise HTTPException(status_code=404, detail=f"League '{league}' not found. See /api/v1/opposition/leagues.")
 
-        wanted = canonical_real_team(club)
-        match_club = next((v for k, v in opp_data.items() if canonical_real_team(k) == wanted), None)
-        if not match_club:
-            raise HTTPException(status_code=404, detail=f"Club '{club}' not found in the latest Premier League season.")
+    if not club:
+        return block["clubs"]
+
+    is_pl = block["code"] == PREMIER_LEAGUE
+    from data_ingestion.fetch_real_matches import canonical_real_team
+
+    match_club = find_club(block, club, canonical_real_team if is_pl else None)
+    if not match_club:
+        raise HTTPException(status_code=404, detail=f"Club '{club}' not found in the latest {block['name']} season.")
+    scorers = match_club.get("top_scorers_against", [])
+    if is_pl:
         photos = ml_artifacts.get("player_photos") or {}
-        return {
-            **match_club,
-            "top_scorers_against": [
-                {**p, "photo": photos.get(int(p["player_id"]))} for p in match_club.get("top_scorers_against", [])
-            ],
-        }
-
-    return opp_data
+        scorers = [{**p, "photo": photos.get(int(p["player_id"]))} for p in scorers]
+    return {**match_club, "top_scorers_against": scorers, "league": league_summary(block)}
 
 
 # =====================================================================

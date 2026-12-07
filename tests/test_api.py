@@ -217,6 +217,60 @@ def test_opposition_against_stats(client: TestClient):
     top = club_data["top_scorers_against"]
     assert top and all(p["club"] != "Arsenal" and p["goals"] + p["assists"] > 0 for p in top)
     assert "photo" in top[0]
+    assert club_data["league"]["code"] == "GB1" and club_data["league"]["clubs"] == 20
+
+
+def test_opposition_leagues_index(client: TestClient):
+    """The league picker lists the Premier League first, then the other domestic leagues with clubs."""
+    leagues = client.get("/api/v1/opposition/leagues").json()
+    codes = [lg["code"] for lg in leagues]
+    assert codes[0] == "GB1" and leagues[0]["has_shots"] is True
+    assert {"ES1", "L1", "IT1", "FR1", "BRA1", "MLS1"} <= set(codes)
+    assert len(codes) == len(set(codes)) >= 25
+    for lg in leagues:
+        assert lg["season"] and lg["matches"] > 0 and len(lg["clubs"]) >= 8, lg["code"]
+        names = [c["name"] for c in lg["clubs"]]
+        assert names == sorted(names, key=str.lower) and len(set(names)) == len(names)
+    pl = {c["name"]: c["espn_slug"] for c in leagues[0]["clubs"]}
+    assert pl["Arsenal"] == "arsenal"
+    laliga = {c["name"]: c["espn_slug"] for c in next(lg for lg in leagues if lg["code"] == "ES1")["clubs"]}
+    assert "Barcelona" in laliga and laliga["Barcelona"].startswith("espn-") and laliga["Barcelona"].endswith("-barcelona")
+
+
+def test_opposition_profile_for_other_leagues(client: TestClient):
+    """Clubs from other leagues get the same profile, ranked within their own league."""
+    index = {lg["code"]: lg for lg in client.get("/api/v1/opposition/leagues").json()}
+    laliga = index["ES1"]
+    res = client.get("/api/v1/opposition-against", params={"league": "ES1", "club": "Barcelona"})
+    assert res.status_code == 200
+    data = res.json()
+    n_clubs = len(laliga["clubs"])
+    assert data["league"] == {"code": "ES1", "name": laliga["name"], "country": "Spain", "clubs": n_clubs, "has_shots": False}
+    assert data["club"] == "Barcelona" and data["season"] == laliga["season"]
+    assert data["matches"] == 2 * (n_clubs - 1)
+    assert 1 <= data["goals_conceded_rank"] <= n_clubs
+    role_goals = sum(v["goals_conceded_total"] for v in data["positions"].values())
+    assert role_goals + data["other_goals_conceded"] == data["goals_conceded_total"]
+    assert sum(m["goals_against"] for m in data["matches_list"]) == data["goals_conceded_total"]
+    assert data["top_scorers_against"] and all(p["club"] != "Barcelona" for p in data["top_scorers_against"])
+    assert "shots_conceded_per_game" not in data
+
+    # Ranks are within the league: 1..n for every role.
+    everyone = client.get("/api/v1/opposition-against", params={"league": "ES1"}).json()
+    assert sorted(c["positions"]["ST"]["league_rank"] for c in everyone.values()) == list(range(1, n_clubs + 1))
+
+    # Accent- and case-insensitive club lookup; unknown leagues and clubs are 404s.
+    assert client.get("/api/v1/opposition-against", params={"league": "es1", "club": "atletico madrid"}).status_code == 200
+    assert client.get("/api/v1/opposition-against", params={"league": "XX9", "club": "Barcelona"}).status_code == 404
+    assert client.get("/api/v1/opposition-against", params={"league": "ES1", "club": "Arsenal"}).status_code == 404
+
+    # Every league's every club has a usable profile.
+    for code, lg in index.items():
+        if code == "GB1":
+            continue
+        name = lg["clubs"][0]["name"]
+        prof = client.get("/api/v1/opposition-against", params={"league": code, "club": name}).json()
+        assert prof["club"] == name and prof["matches"] >= 5 and prof["league"]["code"] == code
 
 
 def test_h2h_snapshot(client: TestClient):
