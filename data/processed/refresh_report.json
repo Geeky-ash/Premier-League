@@ -1,12 +1,12 @@
 {
-  "refreshed_at": "2026-12-07T18:28:51+00:00",
+  "refreshed_at": "2026-12-10T21:58:45+00:00",
   "dry_run": false,
   "status": "updated",
   "data": {
     "matches": {
       "before": {
-        "rows": 2780,
-        "latest_match": "2026-11-29",
+        "rows": 2790,
+        "latest_match": "2026-12-03",
         "seasons": [
           "1920",
           "2021",
@@ -19,8 +19,8 @@
         ]
       },
       "after": {
-        "rows": 2790,
-        "latest_match": "2026-12-03",
+        "rows": 2800,
+        "latest_match": "2026-12-06",
         "seasons": [
           "1920",
           "2021",
@@ -60,12 +60,12 @@
   "problems": [],
   "models": {
     "match": {
-      "test_period": "2025-08-15 to 2026-12-03",
-      "test_matches": 496,
-      "test_accuracy": 0.4597,
-      "test_log_loss": 1.032,
-      "market_log_loss": 1.0104,
-      "market_accuracy_pct": 49.6
+      "test_period": "2025-08-15 to 2026-12-06",
+      "test_matches": 506,
+      "test_accuracy": 0.4545,
+      "test_log_loss": 1.036,
+      "market_log_loss": 1.0157,
+      "market_accuracy_pct": 49.0
     },
     "transfer": {
       "test_seasons": "2024/25-2025/26",
@@ -81,12 +81,12 @@
   },
   "previous_models": {
     "match": {
-      "test_period": "2025-08-15 to 2026-11-29",
-      "test_matches": 486,
-      "test_accuracy": 0.4691,
-      "test_log_loss": 1.0334,
-      "market_log_loss": 1.0125,
-      "market_accuracy_pct": 49.4
+      "test_period": "2025-08-15 to 2026-12-03",
+      "test_matches": 496,
+      "test_accuracy": 0.4597,
+      "test_log_loss": 1.032,
+      "market_log_loss": 1.0104,
+      "market_accuracy_pct": 49.6
     },
     "transfer": {
       "test_seasons": "2024/25-2025/26",
