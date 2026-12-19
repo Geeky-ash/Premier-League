@@ -2,11 +2,15 @@ name: "Keep backend awake"
 
 # Render's free plan puts the API to sleep after 15 minutes without traffic, and the next
 # visitor then waits up to a minute for it to start. This pings the health endpoint (which
-# does not touch the database, so Neon can still sleep) every 10 minutes.
+# does not touch the database, so Neon can still sleep).
 #
-# GitHub may start scheduled runs a few minutes late and pauses schedules after 60 days
-# without commits; re-enable it from the Actions tab if that happens. To ping a different
-# URL, set the repository variable KEEP_ALIVE_URL.
+# The schedule asks for every 10 minutes, but GitHub runs scheduled workflows on free
+# accounts far less often (in practice every few hours), so this wakes the API now and then
+# rather than keeping it awake all the time. For a true every-10-minutes ping, point an
+# external monitor (for example UptimeRobot or cron-job.org) at the same URL.
+#
+# GitHub pauses schedules after 60 days without commits; re-enable it from the Actions tab
+# if that happens. To ping a different URL, set the repository variable KEEP_ALIVE_URL.
 
 "on":
   schedule:
@@ -22,13 +26,29 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 12
     steps:
       - name: Ping the API health endpoint
         env:
           URL: ${{ vars.KEEP_ALIVE_URL || 'https://premier-league-api-sgyb.onrender.com/api/v1/health' }}
+          ATTEMPTS: "8"
+          PAUSE_SECONDS: "20"
         run: |
-          # A sleeping server can take a minute to answer; retry a few times before failing.
-          curl --fail --silent --show-error --output /dev/null \
-            --max-time 90 --retry 3 --retry-delay 15 --retry-all-errors \
-            --write-out "HTTP %{http_code} in %{time_total}s\n" "$URL"
+          # While a sleeping Render service boots, its proxy can answer at once with 502/503
+          # (or drop the connection) for a minute or more. Keep asking until the API itself
+          # answers 200, and log every attempt so a failure shows what Render returned.
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            result=$(curl --silent --output /dev/null --max-time 90 \
+              --write-out "%{http_code} %{time_total}" "$URL" || true)
+            code=${result%% *}
+            secs=${result#* }
+            [ -z "$code" ] && code=000
+            echo "Attempt $attempt/$ATTEMPTS: HTTP $code in ${secs:-?}s"
+            if [ "$code" = "200" ]; then
+              echo "API is up (HTTP 200 on attempt $attempt)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$attempt" -lt "$ATTEMPTS" ]; then sleep "$PAUSE_SECONDS"; fi
+          done
+          echo "::error::The API did not answer HTTP 200 after $ATTEMPTS attempts (last: HTTP $code). Check the service in the Render dashboard."
+          exit 1
